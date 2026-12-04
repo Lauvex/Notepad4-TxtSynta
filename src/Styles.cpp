@@ -37,11 +37,13 @@
 #include "Notepad4.h"
 #include "Edit.h"
 #include "Styles.h"
+#include "PersonalThemes.h"
 #include "Dialogs.h"
 #include "resource.h"
 
 extern EDITLEXER lexGlobal;
 extern EDITLEXER lexTextFile;
+extern EDITLEXER lexTxtSyntax;
 extern EDITLEXER lex2ndTextFile;
 
 extern EDITLEXER lexCPP;
@@ -257,6 +259,7 @@ static PEDITLEXER pLexArray[] = {
 	&lexTcl,
 	&lexTexinfo,
 	&lexTOML,
+	&lexTxtSyntax,
 	&lexTypeScript,
 	&lexTypst,
 
@@ -654,8 +657,33 @@ static inline bool IsStyleLoaded(LPCEDITLEXER pLex) noexcept {
 	return pLex->iStyleTheme == np2StyleTheme && pLex->szStyleBuf != nullptr;
 }
 
+static inline void FindDarkThemeFile(LPWSTR lpszIniFile) noexcept;
+
 static inline LPCWSTR GetStyleThemeFilePath() noexcept {
-	return (np2StyleTheme == StyleTheme_Dark) ? darkStyleThemeFilePath : szIniFile;
+	if (np2StyleTheme == StyleTheme_Default) {
+		return szIniFile;
+	}
+	if (np2StyleTheme == StyleTheme_Dark) {
+		if (StrIsEmpty(darkStyleThemeFilePath)) {
+			FindDarkThemeFile(darkStyleThemeFilePath);
+		}
+		return darkStyleThemeFilePath;
+	}
+	static WCHAR customPaths[StyleTheme_Max - StyleTheme_SolarizedLight + 1][MAX_PATH]{};
+	constexpr LPCWSTR names[] = {
+		L"Notepad4 Solarized Light.ini", L"Notepad4 Tango Warm Dark.ini",
+		L"Notepad4 Gruvbox Dark.ini", L"Notepad4 Gruvbox Light.ini"
+	};
+	const int index = np2StyleTheme - StyleTheme_SolarizedLight;
+	if (index < 0 || index >= COUNTOF(customPaths)) {
+		return szIniFile;
+	}
+	if (StrIsEmpty(customPaths[index])) {
+		lstrcpy(customPaths[index], szIniFile);
+		const PersonalTheme *theme = GetPersonalTheme(np2StyleTheme);
+		lstrcpy(PathFindFileName(customPaths[index]), theme ? theme->file : names[index]);
+	}
+	return customPaths[index];
 }
 
 static inline void FindDarkThemeFile(LPWSTR lpszIniFile) noexcept {
@@ -703,9 +731,62 @@ static void Style_LoadOneEx(PEDITLEXER pLex, IniSectionParser &section, WCHAR *p
 		szValue = static_cast<LPWSTR>(NP2HeapAlloc(EDITSTYLE_BufferSize(iStyleCount)));
 		pLex->szStyleBuf = szValue;
 	}
+	constexpr LPCWSTR txtSyntaxLightDefaults[] = {
+		nullptr,
+		L"bold; fore:#003CE6", L"fore:#008000", L"fore:#008080",
+		L"fore:#0060A0", L"fore:#B00050", L"fore:#A06000",
+		L"fore:#A46000", L"fore:#800080", L"fore:#606060"
+	};
+	const PersonalTheme *theme = GetPersonalTheme(np2StyleTheme);
+	const bool lightTxtSyntax = pLex == &lexTxtSyntax
+		&& (np2StyleTheme == StyleTheme_Default || (theme && !StyleTheme_IsDark(np2StyleTheme)));
+	WCHAR themeStyle[MAX_EDITSTYLE_VALUE_SIZE]{};
+	if (theme && !*pIniSectionBuf && pLex != &lexGlobal && pLex != &lexTxtSyntax && StyleTheme_IsDark(np2StyleTheme)) {
+		WCHAR darkPath[MAX_PATH]{};
+		FindDarkThemeFile(darkPath);
+		GetPrivateProfileSection(pLex->pszName, pIniSectionBuf, cchIniSection, darkPath);
+	}
+	auto defaultStyle = [&](UINT index) noexcept -> LPCWSTR {
+		if (theme && pLex == &lexGlobal) {
+			if (index <= 1) {
+				wsprintf(themeStyle, L"font:$(%s); fore:#%06X; back:#%06X",
+					index ? L"Text" : L"Code", theme->text, theme->editorBack);
+				return themeStyle;
+			}
+			if (index == GlobalStyleIndex_LineNumber) {
+				wsprintf(themeStyle, L"size:-2; fore:#%06X; back:#%06X", theme->text, theme->tabs);
+				return themeStyle;
+			}
+			if (index == GlobalStyleIndex_CurrentLine) {
+				wsprintf(themeStyle, L"size:1; fore:#%06X; back:#%06X; alpha:14; outline:96", theme->text, theme->text);
+				return themeStyle;
+			}
+			if (index == GlobalStyleIndex_Selection) {
+				const unsigned accent = StyleTheme_IsDark(np2StyleTheme) ? 0x82A7D3 : 0x4D77A7;
+				wsprintf(themeStyle, L"eolfilled; fore:#%06X; back:#%06X; alpha:56; outline:36", accent, accent);
+				return themeStyle;
+			}
+			if (index == GlobalStyleIndex_FoldingMarker || index == GlobalStyleIndex_CodeFolding
+				|| index == GlobalStyleIndex_CallTip || index == GlobalStyleIndex_ControlCharacter) {
+				wsprintf(themeStyle, L"fore:#%06X; back:#%06X", theme->text, theme->tabs);
+				return themeStyle;
+			}
+			if (index == GlobalStyleIndex_Whitespace || index == GlobalStyleIndex_IndentationGuide
+				|| index == GlobalStyleIndex_LongLineMarker || index == GlobalStyleIndex_FoldDispalyText) {
+				wsprintf(themeStyle, L"fore:#%06X; alpha:112", theme->text);
+				return themeStyle;
+			}
+			if (index == GlobalStyleIndex_Caret) {
+				wsprintf(themeStyle, L"fore:#%06X; back:#%06X", theme->text, theme->text);
+				return themeStyle;
+			}
+		}
+		return lightTxtSyntax && index < COUNTOF(txtSyntaxLightDefaults) && txtSyntaxLightDefaults[index]
+			? txtSyntaxLightDefaults[index] : pLex->Styles[index].pszDefault;
+	};
 	if (!section.Parse(pIniSectionBuf)) {
 		for (UINT i = 0; i < iStyleCount; szValue += MAX_EDITSTYLE_VALUE_SIZE, i++) {
-			lstrcpy(szValue, pLex->Styles[i].pszDefault);
+			lstrcpy(szValue, defaultStyle(i));
 		}
 	} else {
 		pLex->bUseDefaultCodeStyle = section.GetBool(L"UseDefaultCodeStyle", pLex->bUseDefaultCodeStyle);
@@ -714,7 +795,7 @@ static void Style_LoadOneEx(PEDITLEXER pLex, IniSectionParser &section, WCHAR *p
 			if (value != nullptr) {
 				lstrcpyn(szValue, value, MAX_EDITSTYLE_VALUE_SIZE);
 			} else {
-				lstrcpy(szValue, pLex->Styles[i].pszDefault);
+				lstrcpy(szValue, defaultStyle(i));
 			}
 		}
 	}
@@ -838,9 +919,7 @@ void Style_Load() noexcept {
 		}
 	}
 
-	if (np2StyleTheme == StyleTheme_Dark && StrIsEmpty(darkStyleThemeFilePath)) {
-		FindDarkThemeFile(darkStyleThemeFilePath);
-	}
+	(void)GetStyleThemeFilePath();
 
 	Style_LoadOneEx(&lexGlobal, section, pIniSectionBuf, cchIniSection);
 	Style_LoadOneEx(pLexArray[iDefaultLexerIndex], section, pIniSectionBuf, cchIniSection);
@@ -1179,16 +1258,15 @@ void Style_OnStyleThemeChanged(int theme) noexcept {
 	if (theme == np2StyleTheme) {
 		return;
 	}
-	if (theme != StyleTheme_Default) {
-		if (StrIsEmpty(darkStyleThemeFilePath)) {
-			FindDarkThemeFile(darkStyleThemeFilePath);
-		}
+	if (theme < StyleTheme_Default || theme > StyleTheme_Max) {
+		return;
 	}
 
 	if (fStylesModified) {
 		SaveSettingsNow(true, true);
 	}
 	np2StyleTheme = theme;
+	(void)GetStyleThemeFilePath();
 	bCustomColorLoaded = false;
 	Style_SetLexer(pLexCurrent, false);
 }
@@ -1610,7 +1688,7 @@ void Style_SetLexer(PEDITLEXER pLexNew, BOOL bLexerChanged) noexcept {
 	if (!Style_StrGetAlpha(szValue, &iValue)) {
 		iValue = SelectionDefaultAlpha;
 	}
-	SciCall_SetSelectionLayer(SC_LAYER_OVER_TEXT);
+	SciCall_SetSelectionLayer(GetPersonalTheme(np2StyleTheme) ? SC_LAYER_UNDER_TEXT : SC_LAYER_OVER_TEXT);
 	SciCall_SetElementColor(SC_ELEMENT_LIST_SELECTED_BACK, rgb);
 	SciCall_SetElementColor(SC_ELEMENT_SELECTION_BACK, ColorAlpha(rgb, iValue));
 	// additional selection
@@ -1691,12 +1769,12 @@ void Style_SetLexer(PEDITLEXER pLexNew, BOOL bLexerChanged) noexcept {
 		if (Style_StrGetForeColor(szValue, &rgb)) {
 			foreColor = rgb;
 		} else {
-			foreColor = (np2StyleTheme == StyleTheme_Dark) ? FoldingMarkerLineColorDark : FoldingMarkerLineColorDefault;
+			foreColor = StyleTheme_IsDark(np2StyleTheme) ? FoldingMarkerLineColorDark : FoldingMarkerLineColorDefault;
 		}
 		if (Style_StrGetBackColor(szValue, &rgb)) {
 			fillColor = rgb;
 		} else {
-			fillColor = (np2StyleTheme == StyleTheme_Dark) ? FoldingMarkerFillColorDark : FoldingMarkerFillColorDefault;
+			fillColor = StyleTheme_IsDark(np2StyleTheme) ? FoldingMarkerFillColorDark : FoldingMarkerFillColorDefault;
 		}
 
 		szValue = lexGlobal.GetStyleValue(GlobalStyleIndex_CodeFolding);
@@ -4249,7 +4327,7 @@ static INT_PTR CALLBACK Style_ConfigDlgProc(HWND hwnd, UINT umsg, WPARAM wParam,
 		ResizeDlg_InitY2(hwnd, &positionRecord.cxStyleCustomizeDlg, &positionRecord.cyStyleCustomizeDlg, controlDefinition, COUNTOF(controlDefinition) - 1, 50);
 
 		WCHAR szTitle[1024];
-		const UINT idsTitle = (np2StyleTheme == StyleTheme_Dark) ? IDS_CONFIG_THEME_TITLE_DARK : IDS_CONFIG_THEME_TITLE_DEFAULT;
+		const UINT idsTitle = StyleTheme_IsDark(np2StyleTheme) ? IDS_CONFIG_THEME_TITLE_DARK : IDS_CONFIG_THEME_TITLE_DEFAULT;
 		GetString(idsTitle, szTitle, COUNTOF(szTitle));
 		SetWindowText(hwnd, szTitle);
 

@@ -168,7 +168,7 @@
       <BuildStlModules>false</BuildStlModules>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>comctl32.lib;shlwapi.lib;imm32.lib;uxtheme.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>comctl32.lib;shlwapi.lib;imm32.lib;uxtheme.lib;winhttp.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalOptions>/DEPENDENTLOADFLAG:0x800 %(AdditionalOptions)</AdditionalOptions>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <SubSystem>Windows</SubSystem>
@@ -268,7 +268,7 @@
       <PreprocessorDefinitions>_DEBUG;_WIN64;_WIN32_WINNT=0x0A00;WINVER=0x0A00;PopulationCount64;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>gdi32.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>gdi32.lib;comdlg32.lib;advapi32.lib;winhttp.lib;shell32.lib;ole32.lib;oleaut32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <MinimumRequiredVersion>10.00</MinimumRequiredVersion>
     </Link>
     <ResourceCompile>
@@ -317,7 +317,7 @@
       <AdditionalOptions>-Wextra -Wshadow -Wimplicit-fallthrough -Wformat=2 -Wundef -Wcomma %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>gdi32.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>gdi32.lib;comdlg32.lib;advapi32.lib;winhttp.lib;shell32.lib;ole32.lib;oleaut32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <MinimumRequiredVersion>10.00</MinimumRequiredVersion>
     </Link>
     <ResourceCompile>
@@ -403,7 +403,7 @@
       <AdditionalOptions>/GA /Zc:threadSafeInit- /wd26429 /wd26446 /wd26472 /wd26481 /wd26482 /wd26485 /wd26486 /wd26489 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>gdi32.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>gdi32.lib;comdlg32.lib;advapi32.lib;winhttp.lib;shell32.lib;ole32.lib;oleaut32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <MinimumRequiredVersion>10.00</MinimumRequiredVersion>
     </Link>
     <ResourceCompile>
@@ -452,7 +452,7 @@
       <AdditionalOptions>/GA /Zc:threadSafeInit- -Wextra -Wshadow -Wimplicit-fallthrough -Wformat=2 -Wundef -Wcomma %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>gdi32.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>gdi32.lib;comdlg32.lib;advapi32.lib;winhttp.lib;shell32.lib;ole32.lib;oleaut32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <MinimumRequiredVersion>10.00</MinimumRequiredVersion>
     </Link>
     <ResourceCompile>
@@ -529,6 +529,7 @@
     <ClCompile Include="..\..\scintilla\lexers\LexTCL.cxx" />
     <ClCompile Include="..\..\scintilla\lexers\LexTexinfo.cxx" />
     <ClCompile Include="..\..\scintilla\lexers\LexTOML.cxx" />
+    <ClCompile Include="..\..\scintilla\lexers\LexTxtSyntax.cxx" />
     <ClCompile Include="..\..\scintilla\lexers\LexTypst.cxx" />
     <ClCompile Include="..\..\scintilla\lexers\LexVB.cxx" />
     <ClCompile Include="..\..\scintilla\lexers\LexVerilog.cxx" />
@@ -585,6 +586,9 @@
     <ClCompile Include="..\..\scintilla\win32\SurfaceD2D.cxx" />
     <ClCompile Include="..\..\scintilla\win32\SurfaceGDI.cxx" />
     <ClCompile Include="..\..\src\Bridge.cpp" />
+    <ClCompile Include="..\..\src\GlobalSearch.cpp" />
+    <ClCompile Include="..\..\src\MenuLayout.cpp" />
+    <ClCompile Include="..\..\src\PersonalStorage.cpp" />
     <ClCompile Include="..\..\src\DarkMode.cpp" />
     <ClCompile Include="..\..\src\Dialogs.cpp" />
     <ClCompile Include="..\..\src\Dlapi.cpp" />
@@ -592,6 +596,9 @@
     <ClCompile Include="..\..\src\EditAutoC.cpp" />
     <ClCompile Include="..\..\src\EditEncoding.cpp" />
     <ClCompile Include="..\..\src\Helpers.cpp" />
+    <ClCompile Include="..\..\src\PersonalThemes.cpp" />
+    <ClCompile Include="..\..\src\SettingsDialog.cpp" />
+    <ClCompile Include="..\..\src\TabBar.cpp" />
     <ClCompile Include="..\..\src\Notepad4.cpp" />
     <ClCompile Include="..\..\src\Styles.cpp" />
     <ClCompile Include="..\..\src\EditLexers\stlABAQUS.cpp" />
@@ -665,6 +672,7 @@
     <ClCompile Include="..\..\src\EditLexers\stlTcl.cpp" />
     <ClCompile Include="..\..\src\EditLexers\stlTexinfo.cpp" />
     <ClCompile Include="..\..\src\EditLexers\stlTOML.cpp" />
+    <ClCompile Include="..\..\src\EditLexers\stlTxtSyntax.cpp" />
     <ClCompile Include="..\..\src\EditLexers\stlTypeScript.cpp" />
     <ClCompile Include="..\..\src\EditLexers\stlTypst.cpp" />
     <ClCompile Include="..\..\src\EditLexers\stlVB.cpp" />
@@ -748,6 +756,9 @@
     <ClInclude Include="..\..\scintilla\win32\SurfaceD2D.h" />
     <ClInclude Include="..\..\scintilla\win32\WinTypes.h" />
     <ClInclude Include="..\..\src\compiler.h" />
+    <ClInclude Include="..\..\src\GlobalSearch.h" />
+    <ClInclude Include="..\..\src\MenuLayout.h" />
+    <ClInclude Include="..\..\src\PersonalStorage.h" />
     <ClInclude Include="..\..\src\config.h" />
     <ClInclude Include="..\..\src\DarkMode.h" />
     <ClInclude Include="..\..\src\Dialogs.h" />
@@ -757,6 +768,9 @@
     <ClInclude Include="..\..\src\EditLexers/EditStyle.h" />
     <ClInclude Include="..\..\src\EditLexers/EditStyleX.h" />
     <ClInclude Include="..\..\src\Helpers.h" />
+    <ClInclude Include="..\..\src\PersonalThemes.h" />
+    <ClInclude Include="..\..\src\SettingsDialog.h" />
+    <ClInclude Include="..\..\src\TabBar.h" />
     <ClInclude Include="..\..\src\Notepad4.h" />
     <ClInclude Include="..\..\src\Resource.h" />
     <ClInclude Include="..\..\src\SciCall.h" />
@@ -784,6 +798,16 @@
     <ResourceCompile Include="..\..\src\Notepad4.rc" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ItemGroup>
+    <PersonalTheme Include="..\..\doc\Notepad4 DarkTheme.ini" />
+    <PersonalTheme Include="..\..\doc\Notepad4 Solarized Light.ini" />
+    <PersonalTheme Include="..\..\doc\Notepad4 Tango Warm Dark.ini" />
+    <PersonalTheme Include="..\..\doc\Notepad4 Gruvbox Dark.ini" />
+    <PersonalTheme Include="..\..\doc\Notepad4 Gruvbox Light.ini" />
+  </ItemGroup>
+  <Target Name="CopyPersonalThemes" AfterTargets="Build">
+    <Copy SourceFiles="@(PersonalTheme)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

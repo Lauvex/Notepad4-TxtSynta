@@ -93,6 +93,7 @@
       <File Name="../../scintilla/lexers/LexVim.cxx"/>
       <File Name="../../scintilla/lexers/LexWASM.cxx"/>
       <File Name="../../scintilla/lexers/LexWinHex.cxx"/>
+      <File Name="../../scintilla/lexers/LexTxtSyntax.cxx"/>
       <File Name="../../scintilla/lexers/LexYAML.cxx"/>
       <File Name="../../scintilla/lexers/LexZig.cxx"/>
     </VirtualDirectory>
@@ -230,6 +231,7 @@
       <File Name="../../src/EditLexers/stlD.cpp"/>
       <File Name="../../src/EditLexers/stlDart.cpp"/>
       <File Name="../../src/EditLexers/stlDefault.cpp"/>
+      <File Name="../../src/EditLexers/stlTxtSyntax.cpp"/>
       <File Name="../../src/EditLexers/stlElixir.cpp"/>
       <File Name="../../src/EditLexers/stlErlang.cpp"/>
       <File Name="../../src/EditLexers/stlFortran.cpp"/>
@@ -300,6 +302,12 @@
     <File Name="../../src/EditAutoC.cpp"/>
     <File Name="../../src/EditEncoding.cpp"/>
     <File Name="../../src/Helpers.cpp"/>
+    <File Name="../../src/GlobalSearch.cpp"/>
+    <File Name="../../src/MenuLayout.cpp"/>
+    <File Name="../../src/PersonalStorage.cpp"/>
+    <File Name="../../src/PersonalThemes.cpp"/>
+    <File Name="../../src/SettingsDialog.cpp"/>
+    <File Name="../../src/TabBar.cpp"/>
     <File Name="../../src/Notepad4.cpp"/>
     <File Name="../../src/Styles.cpp"/>
   </VirtualDirectory>
@@ -314,6 +322,12 @@
     <File Name="../../src/EditLexers/EditStyle.h"/>
     <File Name="../../src/EditLexers/EditStyleX.h"/>
     <File Name="../../src/Helpers.h"/>
+    <File Name="../../src/GlobalSearch.h"/>
+    <File Name="../../src/MenuLayout.h"/>
+    <File Name="../../src/PersonalStorage.h"/>
+    <File Name="../../src/PersonalThemes.h"/>
+    <File Name="../../src/SettingsDialog.h"/>
+    <File Name="../../src/TabBar.h"/>
     <File Name="../../src/Notepad4.h"/>
     <File Name="../../src/resource.h"/>
     <File Name="../../src/SciCall.h"/>
@@ -365,6 +379,7 @@
         <Library Value="uuid.a"/>
         <Library Value="uxtheme.a"/>
         <Library Value="imm32.a"/>
+        <Library Value="winhttp.a"/>
       </Linker>
       <ResourceCompiler Options="-DRC_INVOKED;-DUNICODE;-D_UNICODE;"/>
     </GlobalSettings>

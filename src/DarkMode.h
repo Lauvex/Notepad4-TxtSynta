@@ -13,6 +13,7 @@ enum DialogRefData {
 
 void DialogHook_Start(DWORD_PTR dwRefData) noexcept;
 void DialogHook_Stop() noexcept;
+int ShowCenteredMessageBox(HWND owner, LPCWSTR text, LPCWSTR title, UINT flags) noexcept;
 void DarkMode_Init() noexcept;
 void DarkMode_Cleanup() noexcept;
 void DarkMode_InitDialog(HWND hwnd, DWORD_PTR dwRefData = DialogRefData_CenterParent) noexcept;

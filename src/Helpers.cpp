@@ -30,6 +30,7 @@
 #include <commdlg.h>
 #include <uxtheme.h>
 #include <vssym32.h>
+#include <algorithm>
 #include <cstdio>
 #include "config.h"
 #include "Helpers.h"
@@ -827,38 +828,19 @@ void SetWindowLayoutRTL(HWND hwnd, bool bRTL) noexcept {
 // CenterDlgInParentEx()
 //
 void CenterDlgInParentEx(HWND hDlg, HWND hParent) noexcept {
-	RECT rcDlg;
-	RECT rcParent;
-
-	GetWindowRect(hDlg, &rcDlg);
-	GetWindowRect(hParent, &rcParent);
-
-	HMONITOR hMonitor = MonitorFromRect(&rcParent, MONITOR_DEFAULTTONEAREST);
-	MONITORINFO mi;
-	mi.cbSize = sizeof(mi);
-	GetMonitorInfo(hMonitor, &mi);
-
-	const int xMin = mi.rcWork.left;
-	const int yMin = mi.rcWork.top;
-
-	const int xMax = (mi.rcWork.right) - (rcDlg.right - rcDlg.left);
-	const int yMax = (mi.rcWork.bottom) - (rcDlg.bottom - rcDlg.top);
-
-	int x;
-	if ((rcParent.right - rcParent.left) - (rcDlg.right - rcDlg.left) > 20) {
-		x = rcParent.left + (((rcParent.right - rcParent.left) - (rcDlg.right - rcDlg.left)) / 2);
-	} else {
-		x = rcParent.left + 70;
+	RECT dialog{}, parent{};
+	if (!hParent || !GetWindowRect(hParent, &parent) || !GetWindowRect(hDlg, &dialog)) return;
+	const LONG width = dialog.right - dialog.left;
+	const LONG height = dialog.bottom - dialog.top;
+	LONG x = parent.left + (parent.right - parent.left - width) / 2;
+	LONG y = parent.top + (parent.bottom - parent.top - height) / 2;
+	MONITORINFO monitor{sizeof(monitor)};
+	if (GetMonitorInfoW(MonitorFromWindow(hParent, MONITOR_DEFAULTTONEAREST), &monitor)) {
+		const RECT &work = monitor.rcWork;
+		x = clamp(x, work.left, std::max(work.left, work.right - width));
+		y = clamp(y, work.top, std::max(work.top, work.bottom - height));
 	}
-
-	int y;
-	if ((rcParent.bottom - rcParent.top) - (rcDlg.bottom - rcDlg.top) > 20) {
-		y = rcParent.top + (((rcParent.bottom - rcParent.top) - (rcDlg.bottom - rcDlg.top)) / 2);
-	} else {
-		y = rcParent.top + 60;
-	}
-
-	SetWindowPos(hDlg, nullptr, clamp(x, xMin, xMax), clamp(y, yMin, yMax), 0, 0, SWP_NOZORDER | SWP_NOSIZE);
+	SetWindowPos(hDlg, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 void SetToRightBottomEx(HWND hDlg, HWND hParent) noexcept {
@@ -1180,6 +1162,23 @@ static LRESULT CALLBACK ResizeDlg_Proc(HWND hwnd, UINT umsg, WPARAM wParam, LPAR
 	}
 
 	return DefSubclassProc(hwnd, umsg, wParam, lParam);
+}
+
+int GetSingleLineEditHeight(HWND edit) noexcept {
+	RECT window{}, client{};
+	GetWindowRect(edit, &window);
+	GetClientRect(edit, &client);
+	const int height = window.bottom - window.top;
+	const HDC dc = GetDC(edit);
+	if (!dc) return height;
+	const auto font = reinterpret_cast<HFONT>(SendMessageW(edit, WM_GETFONT, 0, 0));
+	const HGDIOBJ previous = font ? SelectObject(dc, font) : nullptr;
+	TEXTMETRICW metrics{};
+	const BOOL measured = GetTextMetricsW(dc, &metrics);
+	if (previous) SelectObject(dc, previous);
+	ReleaseDC(edit, dc);
+	const int padding = MulDiv(4, GetWindowDPI(edit), USER_DEFAULT_SCREEN_DPI);
+	return measured ? metrics.tmHeight + padding + height - (client.bottom - client.top) : height;
 }
 
 void ResizeDlg_InitEx(HWND hwnd, int *cxFrame, int *cyFrame, const DWORD *controlDefinition, DWORD controlCount) noexcept {

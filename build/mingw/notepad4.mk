@@ -14,7 +14,7 @@ INCDIR = \
 
 LDFLAGS += -L"$(BINFOLDER)/obj"
 
-LDLIBS += -limm32
+LDLIBS += -limm32 -lwinhttp
 
 editlexers_src = $(wildcard $(editlexers_dir)/*.cpp)
 editlexers_obj = $(patsubst $(editlexers_dir)/%.cpp,$(OBJDIR)/%.obj,$(editlexers_src))

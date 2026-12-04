@@ -29,14 +29,23 @@
 // #include <dbghelp.h>
 #include <cstdio>
 #include <cinttypes>
+#include <algorithm>
+#include <string>
+#include <vector>
 #include "SciCall.h"
 #include "VectorISA.h"
 #include "config.h"
 #include "Helpers.h"
 #include "DarkMode.h"
+#include "MenuLayout.h"
+#include "GlobalSearch.h"
+#include "PersonalStorage.h"
 #include "Notepad4.h"
 #include "Edit.h"
 #include "Styles.h"
+#include "PersonalThemes.h"
+#include "SettingsDialog.h"
+#include "TabBar.h"
 #include "Dialogs.h"
 #include "resource.h"
 
@@ -59,6 +68,23 @@ static HMONITOR hCurrentMonitor = nullptr;
 HWND	hwndEdit;
 HWND	hwndMain;
 static HMENU hmenuMain;
+static HHOOK settingsMenuHook;
+static HMENU selectedPopup;
+static UINT selectedPosition;
+static int activeMenuBarIndex = -1;
+static bool syncNativeMenuTheme;
+static void Chrome_SetNativeMenuTheme(bool dark) noexcept;
+void RecreateBars(HWND hwnd, HINSTANCE hInstance, bool preserveCurrentButtons = true) noexcept;
+static LRESULT CALLBACK SettingsMenuFilter(int code, WPARAM wParam, LPARAM lParam);
+
+static void Chrome_ApplyTheme() noexcept;
+static void Chrome_DrawMenuBar() noexcept;
+static bool bPersonalMenuLayout;
+static bool bPersonalTabs;
+static bool bPersonalSearch;
+static bool backupSettingsOnExit;
+static bool bPersonalWebDAV;
+static WebDAVSettings webdavSettings;
 HWND	hDlgFindReplace = nullptr;
 HWND	hDlgWarnLineEnding = nullptr;
 static bool bInitDone = false;
@@ -273,6 +299,615 @@ static struct WatchFileInformation {
 	DWORD		nFileSizeLow;
 } fdCurFile;
 
+struct DocumentTab {
+	HANDLE document = nullptr;
+	WCHAR path[MAX_PATH + 40]{};
+	WCHAR excerpt[128]{};
+	EditFileVars fileVars{};
+	WatchFileInformation watchedFile{};
+	bool modified = false;
+	bool readOnlyFile = false;
+	bool readOnlyMode = false;
+	bool pinned = false;
+	bool largeFileMode = false;
+	bool autoSaveTimer = false;
+	int encoding = 0;
+	int originalEncoding = 0;
+	int eolMode = 0;
+	int lexerID = NP2LEX_TEXTFILE;
+	int lexerLanguage = 0;
+	DWORD revision = 0;
+	DWORD savedRevision = 0;
+	LPWSTR autoSavePaths[AllAutoSaveCount]{};
+	int autoSaveSize = 0;
+	Sci_Position anchor = 0;
+	Sci_Position caret = 0;
+	Sci_Line topLine = 0;
+	int xOffset = 0;
+};
+
+static std::vector<DocumentTab> documentTabs;
+static HWND hwndTabBar;
+static HFONT hTabFont;
+static size_t activeTabIndex;
+static bool tabsReady;
+static WCHAR g_wchWorkingDirectory[MAX_PATH] = L"";
+static bool tabLoadInternal;
+static bool tabSwitching;
+static int tabButtonPressedIndex = -1;
+static int tabButtonPressedKind;
+static int tabButtonHoverIndex = -1;
+static int tabButtonHoverKind;
+static int tabPinFlashIndex = -1;
+static int tabPinFlashStep;
+static constexpr UINT_PTR ID_TAB_PIN_FLASH = 0x7F21;
+extern LANGID uiLanguage;
+
+static void Tabs_Initialize() noexcept;
+static void Tabs_RefreshActiveLabel() noexcept;
+static void Tabs_SyncActiveDocument() noexcept;
+static bool Tabs_SwitchTo(size_t index) noexcept;
+static bool Tabs_OpenDocument(FileLoadFlag flag, LPCWSTR path);
+static bool Tabs_CloseCurrent();
+static bool Tabs_CanExit();
+static void Tabs_Disable() noexcept;
+static inline bool IsDocumentModified() noexcept;
+static void Tabs_InvalidateStatus() noexcept;
+static LRESULT CALLBACK Tabs_SubclassProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
+	UINT_PTR subclassId, DWORD_PTR refData) noexcept;
+
+static void Tabs_FlashPin(size_t index) noexcept {
+	if (!hwndTabBar || index >= documentTabs.size()) return;
+	tabPinFlashIndex = static_cast<int>(index);
+	tabPinFlashStep = 0;
+	SetTimer(hwndTabBar, ID_TAB_PIN_FLASH, 110, nullptr);
+	InvalidateRect(hwndTabBar, nullptr, FALSE);
+}
+
+static void Tabs_DrawItem(const DRAWITEMSTRUCT *item) noexcept {
+	if (!item || item->itemID >= documentTabs.size()) return;
+	const int index = static_cast<int>(item->itemID);
+	const bool hidePin = tabPinFlashIndex == index && !(tabPinFlashStep & 1);
+	const int hoveredButton = tabButtonHoverIndex == index ? tabButtonHoverKind : 0;
+	TabBar_DrawItem(hwndTabBar, item, documentTabs[index].pinned, hidePin, hoveredButton);
+}
+
+static void Tabs_SetLabel(size_t index, LPCWSTR path, bool modified) noexcept;
+static LRESULT CALLBACK Tabs_SubclassProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
+	UINT_PTR subclassId, DWORD_PTR refData) noexcept {
+	UNREFERENCED_PARAMETER(subclassId);
+	UNREFERENCED_PARAMETER(refData);
+	constexpr UINT_PTR animationTimer = 0x7F22;
+	static int dragSource = -1;
+	static int dragTarget = -1;
+	static POINT dragStart{};
+	static int dragOffset = 0;
+	static std::vector<int> offsets;
+	static bool animate = false;
+	if (message == WM_TIMER && wParam == animationTimer) {
+		if (dragSource < 0 || offsets.size() != documentTabs.size()) {
+			KillTimer(hwnd, animationTimer);
+			return 0;
+		}
+		RECT source{};
+		TabCtrl_GetItemRect(hwnd, dragSource, &source);
+		const int width = source.right - source.left;
+		for (int index = 0; index < static_cast<int>(offsets.size()); ++index) {
+			const int desired = index > dragSource && index <= dragTarget ? -width
+				: index < dragSource && index >= dragTarget ? width : 0;
+			int &offset = offsets[index];
+			const int distance = desired - offset;
+			offset += abs(distance) < 4 ? distance : distance / 4;
+		}
+		InvalidateRect(hwnd, nullptr, FALSE);
+		return 0;
+	}
+	if (message == WM_LBUTTONUP && dragSource >= 0) {
+		const int from = dragSource;
+		const int to = dragTarget;
+		RECT client{};
+		GetClientRect(hwnd, &client);
+		const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		dragSource = dragTarget = -1;
+		KillTimer(hwnd, animationTimer);
+		ReleaseCapture();
+		if (PtInRect(&client, point) && to >= 0 && from != to && static_cast<size_t>(from) == activeTabIndex
+			&& static_cast<size_t>(to) < documentTabs.size()) {
+			auto begin = documentTabs.begin();
+			if (from < to) std::rotate(begin + from, begin + from + 1, begin + to + 1);
+			else std::rotate(begin + to, begin + from, begin + from + 1);
+			activeTabIndex = to;
+			for (int index = std::min(from, to); index <= std::max(from, to); ++index) {
+				const auto &tab = documentTabs[index];
+				Tabs_SetLabel(index, index == to ? szCurFile : tab.path, index == to ? IsDocumentModified() : tab.modified);
+			}
+			TabCtrl_SetCurSel(hwnd, to);
+		}
+		InvalidateRect(hwnd, nullptr, FALSE);
+		return 0;
+	}
+	if (message == WM_MOUSEMOVE && dragSource >= 0) {
+		const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		RECT client{};
+		GetClientRect(hwnd, &client);
+		if (PtInRect(&client, point) && abs(point.x - dragStart.x) >= GetSystemMetrics(SM_CXDRAG)) {
+			dragTarget = dragSource;
+			for (int index = 0; index < TabCtrl_GetItemCount(hwnd); ++index) {
+				RECT rect{};
+				TabCtrl_GetItemRect(hwnd, index, &rect);
+				const LONG midpoint = rect.left + (rect.right - rect.left) / 2;
+				if ((index > dragSource && point.x >= midpoint) || (index < dragSource && point.x <= midpoint)) {
+					dragTarget = index;
+					if (index < dragSource) break;
+				}
+			}
+			dragOffset = point.x - dragStart.x;
+		} else {
+			dragTarget = -1;
+			dragOffset = 0;
+		}
+		InvalidateRect(hwnd, nullptr, FALSE);
+		return 0;
+	}
+	if (message == WM_TIMER && wParam == ID_TAB_PIN_FLASH) {
+		if (tabPinFlashIndex < 0 || static_cast<size_t>(tabPinFlashIndex) >= documentTabs.size()
+			|| !documentTabs[tabPinFlashIndex].pinned || ++tabPinFlashStep >= 4) {
+			KillTimer(hwnd, ID_TAB_PIN_FLASH);
+			tabPinFlashIndex = -1;
+			tabPinFlashStep = 0;
+		}
+		InvalidateRect(hwnd, nullptr, FALSE);
+		return 0;
+	}
+	if (message == WM_ERASEBKGND) return 1;
+	if (message == WM_MOUSEMOVE) {
+		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		int index = -1;
+		const int kind = TabBar_HitButton(hwnd, point, index);
+		if (index != tabButtonHoverIndex || kind != tabButtonHoverKind) {
+			tabButtonHoverIndex = index;
+			tabButtonHoverKind = kind;
+			InvalidateRect(hwnd, nullptr, FALSE);
+		}
+		TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
+		TrackMouseEvent(&tracking);
+	} else if (message == WM_MOUSELEAVE) {
+		tabButtonHoverIndex = -1;
+		tabButtonHoverKind = 0;
+		InvalidateRect(hwnd, nullptr, FALSE);
+	} else if (message == WM_SETCURSOR) {
+		POINT point{};
+		GetCursorPos(&point);
+		ScreenToClient(hwnd, &point);
+		int index = -1;
+		if (TabBar_HitButton(hwnd, point, index)) {
+			SetCursor(LoadCursorW(nullptr, IDC_HAND));
+			return TRUE;
+		}
+	}
+	if (message == WM_PAINT) {
+		PAINTSTRUCT paint{};
+		HDC target = BeginPaint(hwnd, &paint);
+		RECT client{};
+		GetClientRect(hwnd, &client);
+		HDC buffer = CreateCompatibleDC(target);
+		HBITMAP bitmap = buffer ? CreateCompatibleBitmap(target, client.right, client.bottom) : nullptr;
+		HGDIOBJ oldBitmap = bitmap ? SelectObject(buffer, bitmap) : nullptr;
+		HDC dc = bitmap ? buffer : target;
+		const auto palette = Chrome_GetPalette();
+		HBRUSH brush = CreateSolidBrush(palette.enabled ? (palette.tabs == CLR_INVALID ? palette.menu : palette.tabs)
+			: GetSysColor(COLOR_3DFACE));
+		FillRect(dc, &client, brush);
+		DeleteObject(brush);
+		HGDIOBJ previousFont = hTabFont ? SelectObject(dc, hTabFont) : nullptr;
+		const auto draw = [&](int index, int offset) {
+			DRAWITEMSTRUCT item{};
+			item.hDC = dc;
+			item.itemID = index;
+			item.itemState = index == TabCtrl_GetCurSel(hwnd) ? ODS_SELECTED : 0;
+			if (TabCtrl_GetItemRect(hwnd, index, &item.rcItem)) {
+				OffsetRect(&item.rcItem, offset, 0);
+				Tabs_DrawItem(&item);
+			}
+		};
+		const bool dragging = dragTarget >= 0 && static_cast<size_t>(dragSource) < documentTabs.size();
+		for (int index = 0; index < TabCtrl_GetItemCount(hwnd); ++index) {
+			if (!dragging || index != dragSource) {
+				draw(index, dragging && animate && static_cast<size_t>(index) < offsets.size() ? offsets[index] : 0);
+			}
+		}
+		if (dragging) {
+			draw(dragSource, dragOffset);
+			RECT destination{};
+			if (TabCtrl_GetItemRect(hwnd, dragTarget, &destination) && dragTarget != dragSource) {
+				const LONG x = dragTarget > dragSource ? destination.right - 2 : destination.left;
+				const RECT mark{x, destination.top + 2, x + 2, destination.bottom - 1};
+				FillRect(dc, &mark, GetSysColorBrush(COLOR_HIGHLIGHT));
+			}
+		}
+		if (previousFont) SelectObject(dc, previousFont);
+		if (bitmap) {
+			BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
+			SelectObject(buffer, oldBitmap);
+			DeleteObject(bitmap);
+		}
+		if (buffer) DeleteDC(buffer);
+		EndPaint(hwnd, &paint);
+		return 0;
+	}
+	if (message == WM_LBUTTONDOWN) {
+		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		tabButtonPressedKind = TabBar_HitButton(hwnd, point, tabButtonPressedIndex);
+		if (tabButtonPressedKind) {
+			SetCapture(hwnd);
+			return 0;
+		}
+		if (tabButtonPressedIndex >= 0) {
+			Tabs_SwitchTo(tabButtonPressedIndex);
+			dragSource = tabButtonPressedIndex;
+			dragStart = point;
+			dragTarget = -1;
+			dragOffset = 0;
+			BOOL enabled = TRUE;
+			SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0);
+			animate = enabled != FALSE;
+			offsets.assign(documentTabs.size(), 0);
+			if (animate) SetTimer(hwnd, animationTimer, 15, nullptr);
+			SetCapture(hwnd);
+			return 0;
+		}
+	} else if (message == WM_LBUTTONUP && tabButtonPressedKind) {
+		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		int index = -1;
+		const int kind = TabBar_HitButton(hwnd, point, index);
+		const int pressedKind = tabButtonPressedKind;
+		const int pressedIndex = tabButtonPressedIndex;
+		tabButtonPressedKind = 0;
+		tabButtonPressedIndex = -1;
+		ReleaseCapture();
+		if (kind == pressedKind && index == pressedIndex && static_cast<size_t>(index) < documentTabs.size()) {
+			if (kind == 1) {
+				documentTabs[index].pinned = !documentTabs[index].pinned;
+				InvalidateRect(hwndTabBar, nullptr, FALSE);
+			} else {
+				if (documentTabs[index].pinned) Tabs_FlashPin(index);
+				else { Tabs_SwitchTo(static_cast<size_t>(index)); Tabs_CloseCurrent(); }
+			}
+		}
+		return 0;
+	} else if (message == WM_CANCELMODE || message == WM_CAPTURECHANGED) {
+		dragSource = dragTarget = -1;
+		KillTimer(hwnd, animationTimer);
+		if (message == WM_CANCELMODE && GetCapture() == hwnd) ReleaseCapture();
+		InvalidateRect(hwnd, nullptr, FALSE);
+		tabButtonPressedKind = 0;
+		tabButtonPressedIndex = -1;
+	} else if (message == WM_NCDESTROY) {
+		RemoveWindowSubclass(hwnd, Tabs_SubclassProc, 0);
+	}
+	return DefSubclassProc(hwnd, message, wParam, lParam);
+}
+
+static void Tabs_SetLabel(size_t index, LPCWSTR path, bool modified) noexcept {
+	if (!hwndTabBar) return;
+	WCHAR label[MAX_PATH + 8];
+	if (StrNotEmpty(path)) lstrcpyn(label, PathFindFileName(path), COUNTOF(label));
+	else GetString(IDS_UNTITLED, label, COUNTOF(label));
+	if (modified) lstrcat(label, L" *");
+	TCITEMW item{};
+	item.mask = TCIF_TEXT;
+	item.pszText = label;
+	TabCtrl_SetItem(hwndTabBar, static_cast<int>(index), &item);
+}
+
+static void Tabs_Store(DocumentTab &tab) noexcept {
+	HANDLE doc = SciCall_GetDocPointer();
+	if (tab.document != doc) {
+		if (tab.document) SciCall_ReleaseDocument(tab.document);
+		tab.document = doc;
+		SciCall_AddRefDocument(doc);
+	}
+	lstrcpyn(tab.path, szCurFile, COUNTOF(tab.path));
+	lstrcpyn(tab.excerpt, szTitleExcerpt, COUNTOF(tab.excerpt));
+	tab.fileVars = fvCurFile;
+	tab.watchedFile = fdCurFile;
+	tab.modified = IsDocumentModified();
+	tab.readOnlyFile = bReadOnlyFile;
+	tab.readOnlyMode = bReadOnlyMode;
+#if defined(_WIN64)
+	tab.largeFileMode = bLargeFileMode;
+#endif
+	tab.encoding = iCurrentEncoding;
+	tab.originalEncoding = iOriginalEncoding;
+	tab.eolMode = iCurrentEOLMode;
+	tab.lexerID = pLexCurrent->rid;
+	tab.lexerLanguage = np2LexLangIndex;
+	tab.revision = dwCurrentDocReversion;
+	tab.savedRevision = dwLastSavedDocReversion;
+	tab.anchor = SciCall_GetAnchor();
+	tab.caret = SciCall_GetCurrentPos();
+	tab.topLine = SciCall_GetFirstVisibleLine();
+	tab.xOffset = SciCall_GetXOffset();
+	tab.autoSaveTimer = bAutoSaveTimerSet;
+	if (bAutoSaveTimerSet) {
+		KillTimer(hwndMain, ID_AUTOSAVETIMER);
+		bAutoSaveTimerSet = false;
+	}
+	if (autoSaveCount) {
+		tab.autoSaveSize = autoSaveCount;
+		memcpy(tab.autoSavePaths, autoSavePathList, sizeof(autoSavePathList));
+		autoSaveCount = 0;
+		memset(autoSavePathList, 0, sizeof(autoSavePathList));
+	}
+	InstallFileWatching(true);
+}
+
+static void Tabs_Restore(DocumentTab &tab) noexcept {
+	SciCall_SetDocPointer(tab.document);
+	lstrcpyn(szCurFile, tab.path, COUNTOF(szCurFile));
+	lstrcpyn(szTitleExcerpt, tab.excerpt, COUNTOF(szTitleExcerpt));
+	SetDlgItemText(hwndMain, IDC_FILENAME, szCurFile);
+	fvCurFile = tab.fileVars;
+	fdCurFile = tab.watchedFile;
+	bDocumentModified = tab.modified;
+	bReadOnlyFile = tab.readOnlyFile;
+	bReadOnlyMode = tab.readOnlyMode;
+#if defined(_WIN64)
+	bLargeFileMode = tab.largeFileMode;
+#endif
+	iCurrentEncoding = tab.encoding;
+	iOriginalEncoding = tab.originalEncoding;
+	iCurrentEOLMode = tab.eolMode;
+	np2LexLangIndex = tab.lexerLanguage;
+	dwCurrentDocReversion = tab.revision;
+	dwLastSavedDocReversion = tab.savedRevision;
+	autoSaveCount = tab.autoSaveSize;
+	memcpy(autoSavePathList, tab.autoSavePaths, sizeof(autoSavePathList));
+	tab.autoSaveSize = 0;
+	memset(tab.autoSavePaths, 0, sizeof(tab.autoSavePaths));
+	Style_SetLexerFromID(tab.lexerID);
+	bDocumentModified = tab.modified;
+	np2LexLangIndex = tab.lexerLanguage;
+	iCurrentEncoding = tab.encoding;
+	iOriginalEncoding = tab.originalEncoding;
+	iCurrentEOLMode = tab.eolMode;
+	fvCurFile.Apply();
+	SciCall_SetCodePage((iCurrentEncoding == CPI_DEFAULT) ? iDefaultCodePage : SC_CP_UTF8);
+	SciCall_SetEOLMode(iCurrentEOLMode);
+	SciCall_SetReadOnly(bReadOnlyMode);
+	SciCall_SetSel(tab.anchor, tab.caret);
+	SciCall_SetFirstVisibleLine(tab.topLine);
+	SciCall_SetXOffset(tab.xOffset);
+	if (tab.autoSaveTimer) {
+		bAutoSaveTimerSet = true;
+		SetTimer(hwndMain, ID_AUTOSAVETIMER, dwAutoSavePeriod, nullptr);
+	}
+	InstallFileWatching(false);
+	UpdateStatusBarCache(StatusItem_Encoding);
+	UpdateStatusBarCache(StatusItem_EolMode);
+	UpdateStatusBarCache(StatusItem_Lexer);
+	Tabs_InvalidateStatus();
+	UpdateStatusbar();
+	UpdateWindowTitle();
+	UpdateToolbar();
+}
+
+static void Tabs_RefreshActiveLabel() noexcept {
+	if (!tabsReady || activeTabIndex >= documentTabs.size()) return;
+	Tabs_SetLabel(activeTabIndex, szCurFile, IsDocumentModified());
+}
+
+static void Tabs_SyncActiveDocument() noexcept {
+	if (tabsReady && activeTabIndex < documentTabs.size()) {
+		DocumentTab &tab = documentTabs[activeTabIndex];
+		HANDLE doc = SciCall_GetDocPointer();
+		if (tab.document != doc) {
+			if (tab.document) SciCall_ReleaseDocument(tab.document);
+			tab.document = doc;
+			SciCall_AddRefDocument(doc);
+		}
+		Tabs_RefreshActiveLabel();
+	}
+}
+
+static void Tabs_Initialize() noexcept {
+	if (tabsReady || !hwndMain || !hwndEdit) return;
+	hwndTabBar = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | TCS_FOCUSNEVER
+		| TCS_TOOLTIPS | TCS_FIXEDWIDTH | TCS_OWNERDRAWFIXED,
+		0, 0, 0, 0, hwndMain, reinterpret_cast<HMENU>(IDC_DOCUMENT_TABS), g_hInstance, nullptr);
+	if (!hwndTabBar) return;
+	NONCLIENTMETRICSW metrics{sizeof(metrics)};
+	if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0)) {
+		hTabFont = CreateFontIndirectW(&metrics.lfMenuFont);
+		if (hTabFont) SendMessageW(hwndTabBar, WM_SETFONT, reinterpret_cast<WPARAM>(hTabFont), TRUE);
+	}
+	SetWindowSubclass(hwndTabBar, Tabs_SubclassProc, 0, 0);
+	documentTabs.clear();
+	documentTabs.emplace_back();
+	tabButtonHoverIndex = -1;
+	tabButtonHoverKind = 0;
+	activeTabIndex = 0;
+	tabsReady = true;
+	Tabs_SyncActiveDocument();
+	TCITEMW item{};
+	item.mask = TCIF_TEXT;
+	item.pszText = const_cast<LPWSTR>(L"");
+	TabCtrl_InsertItem(hwndTabBar, 0, &item);
+	Tabs_RefreshActiveLabel();
+	RECT rc;
+	GetClientRect(hwndMain, &rc);
+	SendMessage(hwndMain, WM_SIZE, SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
+	TabBar_UpdateLayout(hwndTabBar);
+	Chrome_ApplyTheme();
+}
+
+static bool Tabs_SwitchTo(size_t index) noexcept {
+	if (!tabsReady || index >= documentTabs.size() || index == activeTabIndex) return false;
+	tabSwitching = true;
+	Tabs_Store(documentTabs[activeTabIndex]);
+	activeTabIndex = index;
+	Tabs_Restore(documentTabs[index]);
+	TabCtrl_SetCurSel(hwndTabBar, static_cast<int>(index));
+	tabSwitching = false;
+	SetFocus(hwndEdit);
+	return true;
+}
+
+static bool Tabs_SameFile(LPCWSTR first, LPCWSTR second) noexcept {
+	if (!first || !second || !*first || !*second) return false;
+	WCHAR left[MAX_PATH]{}, right[MAX_PATH]{};
+	if (PathIsRelativeW(first)) PathCombineW(left, g_wchWorkingDirectory, first);
+	else lstrcpynW(left, first, COUNTOF(left));
+	if (PathIsRelativeW(second)) PathCombineW(right, g_wchWorkingDirectory, second);
+	else lstrcpynW(right, second, COUNTOF(right));
+	WCHAR canonicalLeft[MAX_PATH]{}, canonicalRight[MAX_PATH]{};
+	if (PathCanonicalizeW(canonicalLeft, left)) lstrcpynW(left, canonicalLeft, COUNTOF(left));
+	if (PathCanonicalizeW(canonicalRight, right)) lstrcpynW(right, canonicalRight, COUNTOF(right));
+	if (PathEqual(left, right)) return true;
+	HANDLE leftFile = CreateFileW(left, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+		nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	HANDLE rightFile = CreateFileW(right, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+		nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	BY_HANDLE_FILE_INFORMATION leftInfo{}, rightInfo{};
+	const bool same = leftFile != INVALID_HANDLE_VALUE && rightFile != INVALID_HANDLE_VALUE
+		&& GetFileInformationByHandle(leftFile, &leftInfo) && GetFileInformationByHandle(rightFile, &rightInfo)
+		&& leftInfo.dwVolumeSerialNumber == rightInfo.dwVolumeSerialNumber
+		&& leftInfo.nFileIndexHigh == rightInfo.nFileIndexHigh && leftInfo.nFileIndexLow == rightInfo.nFileIndexLow;
+	if (leftFile != INVALID_HANDLE_VALUE) CloseHandle(leftFile);
+	if (rightFile != INVALID_HANDLE_VALUE) CloseHandle(rightFile);
+	return same;
+}
+
+static bool Tabs_OpenDocument(FileLoadFlag flag, LPCWSTR path) {
+	WCHAR chosenPath[MAX_PATH]{};
+	if (!(flag & FileLoadFlag_New) && (!path || !*path)) {
+		if (!OpenFileDlg(chosenPath, COUNTOF(chosenPath), nullptr)) return false;
+		path = chosenPath;
+	}
+	if (path && *path && !(flag & FileLoadFlag_New)) {
+		for (size_t index = 0; index < documentTabs.size(); ++index) {
+			LPCWSTR openPath = index == activeTabIndex ? szCurFile : documentTabs[index].path;
+			if (Tabs_SameFile(openPath, path)) {
+				Tabs_SwitchTo(index);
+				return true;
+			}
+		}
+	}
+	if (!*szCurFile && !documentTabs[activeTabIndex].pinned && !IsDocumentModified() && SciCall_GetLength() == 0) {
+		tabLoadInternal = true;
+		const bool loaded = FileLoad(static_cast<FileLoadFlag>(flag | FileLoadFlag_DontSave), path);
+		tabLoadInternal = false;
+		Tabs_SyncActiveDocument();
+		return loaded;
+	}
+	const size_t previous = activeTabIndex;
+	tabSwitching = true;
+	Tabs_Store(documentTabs[previous]);
+	HANDLE blank = SciCall_CreateDocument(0, 0);
+	SciCall_SetDocPointer(blank);
+	SciCall_ReleaseDocument(blank);
+	SetStrEmpty(szCurFile);
+	SetStrEmpty(szTitleExcerpt);
+	bDocumentModified = false;
+	bReadOnlyFile = false;
+	bReadOnlyMode = false;
+	dwCurrentDocReversion = 0;
+	dwLastSavedDocReversion = 0;
+	FileLoadFlag openFlag = static_cast<FileLoadFlag>(flag | FileLoadFlag_DontSave);
+	tabLoadInternal = true;
+	const bool opened = FileLoad(openFlag, path);
+	tabLoadInternal = false;
+	if (opened) {
+		Tabs_SetLabel(previous, documentTabs[previous].path, documentTabs[previous].modified);
+		documentTabs.emplace_back();
+		activeTabIndex = documentTabs.size() - 1;
+		Tabs_SyncActiveDocument();
+		TCITEMW item{};
+		item.mask = TCIF_TEXT;
+		item.pszText = const_cast<LPWSTR>(L"");
+		TabCtrl_InsertItem(hwndTabBar, static_cast<int>(activeTabIndex), &item);
+		Tabs_RefreshActiveLabel();
+		TabCtrl_SetCurSel(hwndTabBar, static_cast<int>(activeTabIndex));
+		TabBar_UpdateLayout(hwndTabBar);
+	} else {
+		Tabs_Restore(documentTabs[previous]);
+	}
+	tabSwitching = false;
+	SetFocus(hwndEdit);
+	return opened;
+}
+
+static bool Tabs_CloseCurrent() {
+	if (!tabsReady) return false;
+	if (documentTabs[activeTabIndex].pinned) {
+		Tabs_FlashPin(activeTabIndex);
+		return false;
+	}
+	if (!FileSave(FileSaveFlag_Ask)) return false;
+	Tabs_SyncActiveDocument();
+	const size_t closing = activeTabIndex;
+	const bool last = documentTabs.size() == 1;
+	if (!last) {
+		const size_t next = closing == documentTabs.size() - 1 ? closing - 1 : closing + 1;
+		Tabs_SwitchTo(next);
+	}
+	DocumentTab &tab = documentTabs[closing];
+	if (tab.document) SciCall_ReleaseDocument(tab.document);
+	tab.document = nullptr;
+	for (int i = 0; i < tab.autoSaveSize; ++i) NP2HeapFree(tab.autoSavePaths[i]);
+	if (last) {
+		tabLoadInternal = true;
+		FileLoad(static_cast<FileLoadFlag>(FileLoadFlag_DontSave | FileLoadFlag_New), L"");
+		tabLoadInternal = false;
+		Tabs_SyncActiveDocument();
+	} else {
+		documentTabs.erase(documentTabs.begin() + closing);
+		TabCtrl_DeleteItem(hwndTabBar, static_cast<int>(closing));
+		if (closing < activeTabIndex) --activeTabIndex;
+		TabCtrl_SetCurSel(hwndTabBar, static_cast<int>(activeTabIndex));
+		TabBar_UpdateLayout(hwndTabBar);
+	}
+	return true;
+}
+
+static bool Tabs_CanExit() {
+	if (!tabsReady) return true;
+	const size_t original = activeTabIndex;
+	for (size_t index = 0; index < documentTabs.size(); ++index) {
+		if (index != activeTabIndex) Tabs_SwitchTo(index);
+		if (!FileSave(FileSaveFlag_Ask)) {
+			if (original != activeTabIndex) Tabs_SwitchTo(original);
+			return false;
+		}
+	}
+	if (original != activeTabIndex) Tabs_SwitchTo(original);
+	return true;
+}
+
+static void Tabs_Disable() noexcept {
+	if (!tabsReady) return;
+	KillTimer(hwndTabBar, ID_TAB_PIN_FLASH);
+	tabPinFlashIndex = -1;
+	tabPinFlashStep = 0;
+	Tabs_SyncActiveDocument();
+	for (size_t index = 0; index < documentTabs.size(); ++index) {
+		DocumentTab &tab = documentTabs[index];
+		if (index != activeTabIndex) {
+			for (int i = 0; i < tab.autoSaveSize; ++i) NP2HeapFree(tab.autoSavePaths[i]);
+		}
+		if (tab.document) SciCall_ReleaseDocument(tab.document);
+	}
+	documentTabs.clear();
+	tabsReady = false;
+	DestroyWindow(hwndTabBar);
+	hwndTabBar = nullptr;
+	if (hTabFont) DeleteObject(hTabFont);
+	hTabFont = nullptr;
+	RECT rc;
+	GetClientRect(hwndMain, &rc);
+	SendMessage(hwndMain, WM_SIZE, SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
+}
+
 static EditFindReplace efrData;
 EditMarkAll editMarkAll;
 HANDLE idleTaskTimer;
@@ -308,6 +943,13 @@ struct CachedStatusItem {
 };
 static CachedStatusItem cachedStatusItem;
 
+static void Tabs_InvalidateStatus() noexcept {
+	cachedStatusItem.updateMask = (1 << StatusItem_ItemCount) - 1;
+	cachedStatusItem.iLine = -1;
+	cachedStatusItem.iLineChar = -1;
+	cachedStatusItem.iLineColumn = -1;
+}
+
 #define UpdateStatusBarCacheLineColumn()	cachedStatusItem.updateMask |= (((1 << StatusItem_Find) - 1) | (1 << StatusItem_DocSize))
 #define DisableDelayedStatusBarRedraw()		cachedStatusItem.updateMask |= (1 << StatusItem_ItemCount)
 
@@ -326,7 +968,6 @@ DWORD		kSystemLibraryLoadFlags = 0;
 UINT		g_uCurrentDPI = USER_DEFAULT_SCREEN_DPI;
 UINT		g_uSystemDPI = USER_DEFAULT_SCREEN_DPI;
 WCHAR 		g_wchAppUserModelID[64] = L"";
-static WCHAR g_wchWorkingDirectory[MAX_PATH] = L"";
 #if NP2_ENABLE_APP_LOCALIZATION_DLL
 static HMODULE hResDLL;
 LANGID uiLanguage;
@@ -413,6 +1054,42 @@ static inline void InvalidateStyleRedraw() noexcept {
 	SciCall_SetCaretLineVisibleAlways(true);
 }
 
+static void ShowPersonalGuide(HWND hwnd) noexcept {
+	const LANGID language = uiLanguage == LANG_USER_DEFAULT ? GetUserDefaultUILanguage() : uiLanguage;
+	const bool chinese = PRIMARYLANGID(language) == LANG_CHINESE
+		&& !IsChineseTraditionalSubLang(SUBLANGID(language));
+	const wchar_t *message = chinese
+		? L"个人版功能与设置\n\n"
+		  L"• .txt 默认使用 TXT Syntax；官方纯文本语法仍可选择。首次启动使用官方白色主题。\n"
+		  L"• 设置 → 个人功能：开关标签页和全局搜索。设置 → 备份与恢复：管理设置备份及 WebDAV。\n"
+		  L"• 设置 → 按功能分组的菜单：在官方菜单和重新编排的菜单之间切换，默认使用官方菜单。\n"
+		  L"• 官方菜单中的主题位于“语法高亮”；分组菜单中的主题位于“设置”。\n"
+		  L"• Ctrl+Shift+Q 打开全局搜索；Ctrl+Alt+PageUp / PageDown 切换标签；Ctrl+Shift+F4 关闭标签。状态栏编码可直接点击修改。\n\n"
+		  L"• 恢复设置时可选择本地归档或 WebDAV，并勾选要恢复的配置。\n"
+		  L"数据目录：文档\\Notepad4-TxtSyntax\\（Config、Backups、Exports、Recovery）。下载新版后会自动读取这里已有的设置。\n"
+		  L"以后可从“帮助 → 个人版功能与设置位置”再次打开本说明。"
+		: L"Personal Edition Features and Settings\n\n"
+		  L"• TXT Syntax is the default for .txt; the official Plain Text scheme remains available. The initial theme is official light.\n"
+		  L"• Settings > Personal Features: switch tabs and global search. Settings > Backup and Restore manages settings backups and WebDAV.\n"
+		  L"• Settings > Menu Grouped by Function: switch between official and reorganized menus. The official menu is the default.\n"
+		  L"• Themes are under Scheme in the official menu and Settings in the grouped menu.\n"
+		  L"• Ctrl+Shift+Q opens Global Search. Ctrl+Alt+PageUp / PageDown switches tabs. Ctrl+Shift+F4 closes the current tab. Click the encoding in the status bar to change it.\n\n"
+		  L"• Choose a local archive or WebDAV, then select the settings to restore.\n"
+		  L"Data folder: Documents\\Notepad4-TxtSyntax\\ (Config, Backups, Exports, Recovery). New downloads automatically reuse these settings.\n"
+		  L"Use Help > Personal Edition Features and Settings to open this again.";
+	MSGBOXPARAMSW box{sizeof(box)};
+	box.hwndOwner = hwnd;
+	box.hInstance = g_hInstance;
+	box.lpszText = message;
+	box.lpszCaption = chinese ? L"Notepad4 · 个人版功能与设置" : L"Notepad4 · Personal Features and Settings";
+	box.dwStyle = MB_OK | MB_USERICON | MB_SETFOREGROUND;
+	box.lpszIcon = MAKEINTRESOURCEW(IDR_MAINWND);
+	box.dwLanguageId = uiLanguage;
+	DialogHook_Start(DialogRefData_MessageBox);
+	MessageBoxIndirectW(&box);
+	DialogHook_Stop();
+}
+
 //=============================================================================
 //
 // WinMain()
@@ -448,6 +1125,8 @@ static void CleanUpResources(bool initialized) noexcept {
 }
 
 static void DispatchMessageMain(MSG *msg) noexcept {
+	if (GlobalSearch_HandleMessage(msg)) return;
+	if (SettingsDialog_HandleMessage(msg)) return;
 	if (hDlgFindReplace != nullptr && (msg->hwnd == hDlgFindReplace || IsChild(hDlgFindReplace, msg->hwnd))) {
 		if (TranslateAccelerator(hDlgFindReplace, hAccFindReplace, msg) || IsDialogMessage(hDlgFindReplace, msg)) {
 			return;
@@ -657,6 +1336,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 	HANDLE timer = idleTaskTimer = WaitableTimer_Create();
 	QueryPerformanceFrequency(&editMarkAll.watch.freq);
 	InitInstance(hInstance, nShowCmd);
+	if (bPersonalTabs) {
+		Tabs_Initialize();
+	}
+	if (IniGetInt(INI_SECTION_NAME_FLAGS, L"PersonalGuideVersion", 0) < 1) {
+		ShowPersonalGuide(hwndMain);
+		if (CreateIniFile(szIniFile)) {
+			IniSetInt(INI_SECTION_NAME_FLAGS, L"PersonalGuideVersion", 1);
+		}
+	}
 	hAccMain = LoadAccelerators(hInstance, MAKEINTRESOURCE(IDR_MAINWND));
 	hAccFindReplace = LoadAccelerators(hInstance, MAKEINTRESOURCE(IDR_ACCFINDREPLACE));
 	MSG msg;
@@ -671,6 +1359,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 			}
 		}
 		if (GetMessage(&msg, nullptr, 0, 0)) {
+			if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE && hwndTabBar && GetCapture() == hwndTabBar) {
+				SendMessageW(hwndTabBar, WM_CANCELMODE, 0, 0);
+				continue;
+			}
 			DispatchMessageMain(&msg);
 		} else {
 			break;
@@ -1025,6 +1717,10 @@ static inline void NP2RestoreWind(HWND hwnd) noexcept {
 }
 
 static inline void ExitApplication(HWND hwnd) {
+	if (tabsReady) {
+		if (Tabs_CanExit()) DestroyWindow(hwnd);
+		return;
+	}
 	if (FileSave(FileSaveFlag_Ask)) {
 		DestroyWindow(hwnd);
 	}
@@ -1110,11 +1806,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
 	case WM_MOUSEACTIVATE:
 	case WM_NCHITTEST:
 	case WM_NCCALCSIZE:
-	case WM_NCPAINT:
 	case WM_PAINT:
 	case WM_ERASEBKGND:
-	case WM_NCMOUSEMOVE:
-	case WM_NCLBUTTONDOWN:
 	case WM_WINDOWPOSCHANGING:
 		return DefWindowProc(hwnd, umsg, wParam, lParam);
 
@@ -1132,8 +1825,26 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
 	case WM_CREATE:
 		return MsgCreate(hwnd, wParam, lParam);
 
+	case WM_NCPAINT:
+	case WM_NCACTIVATE: {
+		const LRESULT result = DefWindowProc(hwnd, umsg, wParam, lParam);
+		Chrome_DrawMenuBar();
+		return result;
+	}
+
+	case APPM_CHROME_REFRESH:
+		if (syncNativeMenuTheme && !settingsMenuHook) {
+			syncNativeMenuTheme = false;
+			const auto palette = Chrome_GetPalette();
+			Chrome_SetNativeMenuTheme(palette.enabled && StyleTheme_IsDark(np2StyleTheme));
+			DrawMenuBar(hwnd);
+			RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+		}
+		return 0;
+
 	case WM_DESTROY:
 	case WM_ENDSESSION:
+		if (umsg == WM_ENDSESSION && !wParam) return 0;
 		if (!bShutdownOK) {
 			editMarkAll.Stop();
 			AutoSave_Stop(TRUE);
@@ -1153,6 +1864,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
 
 			// call SaveSettings() when hwndToolbar is still valid
 			SaveAllSettings(true);
+			if (backupSettingsOnExit) PersonalStorage_BackupOnExit(bPersonalWebDAV && *webdavSettings.url ? &webdavSettings : nullptr);
 			bitmapCache.Empty();
 
 			// Remove tray icon if necessary
@@ -1174,6 +1886,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
 		break;
 
 	case WM_QUERYENDSESSION:
+		if (tabsReady) return Tabs_CanExit() ? TRUE : FALSE;
 		// we only have 5 seconds to save current file
 		if (iAutoSaveOption & AutoSaveOption_Shutdown) {
 			AutoSave_DoWork(FileSaveFlag_SaveCopy);
@@ -1402,19 +2115,80 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
 
 	case WM_INITMENU:
 		MsgInitMenu(hwnd, wParam, lParam);
+		Chrome_ApplyPopupMenus(hmenuMain);
 		break;
 
+	case WM_INITMENUPOPUP:
+		if (settingsMenuHook && !HIWORD(lParam)) {
+			const int index = LOWORD(lParam);
+			if (GetSubMenu(hmenuMain, index) == reinterpret_cast<HMENU>(wParam)) activeMenuBarIndex = index;
+		}
+		break;
+
+	case WM_MENUCHAR:
+		if (LRESULT result = Chrome_PopupMenuChar(wParam, lParam)) return result;
+		break;
+
+	case WM_MENUSELECT: {
+		selectedPopup = nullptr;
+		const UINT flags = HIWORD(wParam);
+		if (!(flags & (MF_POPUP | MF_SYSMENU | MF_GRAYED | MF_DISABLED)) && lParam) {
+			HMENU popup = reinterpret_cast<HMENU>(lParam);
+			for (int i = 0; i < GetMenuItemCount(popup); ++i) {
+				if (GetMenuItemID(popup, i) == LOWORD(wParam)) { selectedPopup = popup; selectedPosition = i; break; }
+			}
+		}
+		break;
+	}
 	case WM_ENTERMENULOOP:
 	case WM_EXITMENULOOP:
+		if (umsg == WM_ENTERMENULOOP && !wParam && !settingsMenuHook)
+			settingsMenuHook = SetWindowsHookExW(WH_MSGFILTER, SettingsMenuFilter, nullptr, GetCurrentThreadId());
+		if (umsg == WM_EXITMENULOOP && settingsMenuHook) {
+			UnhookWindowsHookEx(settingsMenuHook);
+			settingsMenuHook = nullptr;
+			selectedPopup = nullptr;
+			activeMenuBarIndex = -1;
+		}
 		if (wParam == FALSE && !bShowMenu) { // main menu
 			const bool enter = umsg == WM_ENTERMENULOOP;
 			// printf("enter %d: menu: %p\n", enter, GetMenu(hwnd));
 			SetMenu(hwnd, enter ? hmenuMain : nullptr);
 		}
+		if (umsg == WM_EXITMENULOOP) {
+			if (syncNativeMenuTheme) PostMessageW(hwnd, APPM_CHROME_REFRESH, 0, 0);
+			Chrome_DrawMenuBar();
+		}
 		return wParam;
 
 	case WM_NOTIFY:
 		return MsgNotify(hwnd, wParam, lParam);
+
+	case WM_MEASUREITEM:
+		if (wParam == 0) {
+			auto *item = AsPointer<MEASUREITEMSTRUCT *>(lParam);
+			if (item->CtlType == ODT_MENU && Chrome_IsMenuBarItem(item->itemData)) {
+				Chrome_MeasureMenuBarItem(hwnd, hmenuMain, item);
+				return TRUE;
+			}
+			if (item->CtlType == ODT_MENU && Chrome_MeasurePopupItem(hwnd, item)) return TRUE;
+		}
+		break;
+
+	case WM_DRAWITEM:
+		if (wParam == 0) {
+			const auto *item = AsPointer<const DRAWITEMSTRUCT *>(lParam);
+			if (item->CtlType == ODT_MENU && Chrome_IsMenuBarItem(item->itemData)) {
+				Chrome_DrawMenuBarItem(hmenuMain, item);
+				return TRUE;
+			}
+			if (item->CtlType == ODT_MENU && Chrome_DrawPopupItem(item)) return TRUE;
+		}
+		if (wParam == IDC_DOCUMENT_TABS) {
+			Tabs_DrawItem(AsPointer<DRAWITEMSTRUCT *>(lParam));
+			return TRUE;
+		}
+		break;
 
 	case WM_COMMAND:
 		return MsgCommand(hwnd, wParam, lParam);
@@ -1646,6 +2420,7 @@ void UpdateWindowTitle() noexcept {
 	lstrcat(szTitle, szAppName);
 
 	SetWindowText(hwndMain, szTitle);
+	Tabs_RefreshActiveLabel();
 }
 
 static inline void UpdateDocumentModificationStatus() noexcept {
@@ -1851,6 +2626,11 @@ LRESULT MsgCreate(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
 	// create edit control with zero size to avoid
 	// a white/black window fades out on startup when using Direct2D.
 	EditCreate(hwnd);
+	if (HMENU menu = MenuLayout_Create(g_hInstance, bPersonalMenuLayout)) {
+		SetMenu(hwnd, menu);
+		DestroyMenu(hmenuMain);
+		hmenuMain = menu;
+	}
 
 	HINSTANCE hInstance = (AsPointer<LPCREATESTRUCT>(lParam))->hInstance;
 
@@ -1928,7 +2708,10 @@ void CreateBars(HWND hwnd, HINSTANCE hInstance) noexcept {
 		HBITMAP hbmpCopy = static_cast<HBITMAP>(CopyImage(hbmp, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION));
 		// StopWatch watch;
 		// watch.Start();
-		const bool fProcessed = BitmapAlphaBlend(hbmpCopy, GetSysColor(COLOR_3DFACE), 0x60);
+		const ChromePalette palette = Chrome_GetPalette();
+		const COLORREF disabledTint = palette.enabled && StyleTheme_IsDark(np2StyleTheme)
+			? Chrome_MixColor(palette.toolbar, palette.text, 54) : GetSysColor(COLOR_3DFACE);
+		const bool fProcessed = BitmapAlphaBlend(hbmpCopy, disabledTint, 0x60);
 		// watch.Stop();
 		// watch.ShowLog("BitmapAlphaBlend");
 		if (fProcessed) {
@@ -1983,6 +2766,7 @@ void CreateBars(HWND hwnd, HINSTANCE hInstance) noexcept {
 	GetString(IDS_STATUSITEM_FORMAT, cachedStatusItem.tchItemFormat, COUNTOF(cachedStatusItem.tchItemFormat));
 	const DWORD dwStatusbarStyle = bShowStatusbar ? (WS_CHILD | WS_CLIPSIBLINGS | WS_VISIBLE) : (WS_CHILD | WS_CLIPSIBLINGS);
 	hwndStatus = CreateStatusWindow(dwStatusbarStyle, nullptr, hwnd, IDC_STATUSBAR);
+	Chrome_ThemeStatusBar(hwndStatus);
 
 	// Create ReBar and add Toolbar
 	const DWORD dwReBarStyle = bShowToolbar ? (WS_REBAR | WS_VISIBLE) : WS_REBAR;
@@ -2001,7 +2785,7 @@ void CreateBars(HWND hwnd, HINSTANCE hInstance) noexcept {
 	rbBand.fMask = /*RBBIM_COLORS | RBBIM_TEXT | RBBIM_BACKGROUND | */
 		RBBIM_STYLE | RBBIM_CHILD | RBBIM_CHILDSIZE /*| RBBIM_SIZE*/;
 	rbBand.fStyle	 = /*RBBS_CHILDEDGE |*//* RBBS_BREAK |*/ RBBS_FIXEDSIZE /*| RBBS_GRIPPERALWAYS*/;
-	if (bIsAppThemed) {
+	if (bIsAppThemed && !Chrome_GetPalette().enabled) {
 		rbBand.fStyle |= RBBS_CHILDEDGE;
 	}
 	rbBand.hbmBack = nullptr;
@@ -2016,15 +2800,181 @@ void CreateBars(HWND hwnd, HINSTANCE hInstance) noexcept {
 	GetWindowRect(hwndReBar, &rc);
 	cyReBar = rc.bottom - rc.top;
 	cyReBarFrame = bIsAppThemed ? 0 : 2;
+	Chrome_ApplyTheme();
 }
 
-void RecreateBars(HWND hwnd, HINSTANCE hInstance) noexcept {
-	Toolbar_GetButtons(hwndToolbar, TOOLBAR_COMMAND_BASE, tchToolbarButtons, COUNTOF(tchToolbarButtons));
+static BOOL CALLBACK RedrawOpenMenus(HWND popup, LPARAM) noexcept {
+	WCHAR name[16]{};
+	GetClassNameW(popup, name, COUNTOF(name));
+	if (StrEqual(name, L"#32768") && IsWindowVisible(popup)) {
+		RedrawWindow(popup, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+	}
+	return TRUE;
+}
+
+static LRESULT CALLBACK SettingsMenuFilter(int code, WPARAM wParam, LPARAM lParam) {
+	if (code == MSGF_MENU && selectedPopup) {
+		const auto *msg = reinterpret_cast<const MSG *>(lParam);
+		const bool mouse = msg->message == WM_LBUTTONUP;
+		const bool keyboard = msg->message == WM_KEYDOWN && msg->wParam == VK_RETURN;
+		if (mouse || keyboard) {
+			RECT rect{};
+			const UINT command = GetMenuItemID(selectedPopup, selectedPosition);
+			const UINT state = GetMenuState(selectedPopup, selectedPosition, MF_BYPOSITION);
+			if (state != UINT(-1) && !(state & (MF_DISABLED | MF_GRAYED)) && SettingsDialog_KeepMenuOpen(command)
+				&& (keyboard || (GetMenuItemRect(nullptr, selectedPopup, selectedPosition, &rect) && PtInRect(&rect, msg->pt)))) {
+				SendMessageW(hwndMain, WM_COMMAND, command, 0);
+				MsgInitMenu(hwndMain, reinterpret_cast<WPARAM>(hmenuMain), 0);
+				EnumThreadWindows(GetCurrentThreadId(), RedrawOpenMenus, 0);
+				return 1;
+			}
+		}
+	}
+	return CallNextHookEx(settingsMenuHook, code, wParam, lParam);
+}
+
+static BOOL CALLBACK MoveTrackedMenu(HWND popup, LPARAM parameter) noexcept {
+	WCHAR name[16]{};
+	GetClassNameW(popup, name, COUNTOF(name));
+	if (StrEqual(name, L"#32768") && IsWindowVisible(popup)) {
+		const auto &offset = *reinterpret_cast<const POINT *>(parameter);
+		RECT rect{};
+		if (GetWindowRect(popup, &rect)) {
+			SetWindowPos(popup, nullptr, rect.left + offset.x, rect.top + offset.y, 0, 0,
+				SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+		}
+	}
+	return TRUE;
+}
+
+static void ApplyStyleTheme(HWND hwnd, int theme) noexcept {
+	if (theme == np2StyleTheme) return;
+	const int menuIndex = activeMenuBarIndex;
+	RECT before{};
+	const bool anchored = menuIndex >= 0 && GetMenuItemRect(hwnd, hmenuMain, menuIndex, &before);
+	Style_OnStyleThemeChanged(theme);
+	RecreateBars(hwnd, g_hInstance);
+	RECT client{};
+	GetClientRect(hwnd, &client);
+	MsgSize(hwnd, SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
+	RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW | RDW_ALLCHILDREN);
+	RECT after{};
+	if (anchored && settingsMenuHook && GetMenuItemRect(hwnd, hmenuMain, menuIndex, &after)) {
+		const POINT offset{after.left - before.left, after.bottom - before.bottom};
+		if (offset.x || offset.y) EnumThreadWindows(GetCurrentThreadId(), MoveTrackedMenu, reinterpret_cast<LPARAM>(&offset));
+	}
+}
+
+static void Chrome_SetNativeMenuTheme(bool dark) noexcept {
+	Chrome_SetNativeMenuTheme(dark, hwndMain, hwndToolbar, hwndReBar, hwndStatus, hwndTabBar);
+}
+
+static void Chrome_DrawMenuBar() noexcept {
+	if (bShowMenu) Chrome_DrawMenuBar(hwndMain, hmenuMain);
+}
+
+static void Chrome_ApplyTheme() noexcept {
+	const ChromePalette palette = Chrome_GetPalette();
+	const bool dark = palette.enabled && StyleTheme_IsDark(np2StyleTheme);
+	GlobalSearch_ApplyTheme();
+	Chrome_SetMenuBarOwnerDraw(hmenuMain);
+	Chrome_ApplyPopupMenus(hmenuMain);
+	// Changing the system menu theme recalculates native menu metrics.
+	// Keep those metrics stable until tracking finishes and repaint the app's own colors now.
+	if (settingsMenuHook) syncNativeMenuTheme = true;
+	else Chrome_SetNativeMenuTheme(dark);
+	Chrome_ApplyFrame(hwndMain, palette, dark);
+	Chrome_UpdatePopupBackground(hmenuMain);
+	if (hwndToolbar) SetWindowTheme(hwndToolbar, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
+	if (hwndReBar) SetWindowTheme(hwndReBar, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
+	if (hwndReBar) {
+		REBARBANDINFO band{sizeof(band)};
+		band.fMask = RBBIM_STYLE;
+		if (SendMessageW(hwndReBar, RB_GETBANDINFO, 0, reinterpret_cast<LPARAM>(&band))) {
+			if (palette.enabled) band.fStyle &= ~RBBS_CHILDEDGE;
+			else if (IsAppThemed()) band.fStyle |= RBBS_CHILDEDGE;
+			SendMessageW(hwndReBar, RB_SETBANDINFO, 0, reinterpret_cast<LPARAM>(&band));
+		}
+	}
+	if (hwndStatus) SetWindowTheme(hwndStatus, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
+	if (hwndTabBar) SetWindowTheme(hwndTabBar, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
+	if (hwndReBar) {
+		SendMessageW(hwndReBar, RB_SETBKCOLOR, 0, palette.enabled ? palette.toolbar : CLR_DEFAULT);
+		SendMessageW(hwndReBar, RB_SETTEXTCOLOR, 0, palette.enabled ? palette.text : CLR_DEFAULT);
+		InvalidateRect(hwndReBar, nullptr, TRUE);
+	}
+	if (hwndStatus) InvalidateRect(hwndStatus, nullptr, TRUE);
+	if (hwndMain) {
+		DrawMenuBar(hwndMain);
+		RedrawWindow(hwndMain, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+		Chrome_DrawMenuBar();
+	}
+}
+
+void RecreateBars(HWND hwnd, HINSTANCE hInstance, bool preserveCurrentButtons) noexcept {
+	if (preserveCurrentButtons) {
+		Toolbar_GetButtons(hwndToolbar, TOOLBAR_COMMAND_BASE, tchToolbarButtons, COUNTOF(tchToolbarButtons));
+	}
 
 	DestroyWindow(hwndToolbar);
 	DestroyWindow(hwndReBar);
 	DestroyWindow(hwndStatus);
 	CreateBars(hwnd, hInstance);
+}
+
+static void ApplyRestoredSettings(HWND hwnd, bool editor, bool themes) noexcept {
+	if (editor) {
+		const bool oldLayout = bPersonalMenuLayout;
+		const bool wasFullScreen = bInFullScreenMode;
+		LoadSettings();
+		bInFullScreenMode = wasFullScreen;
+		if (oldLayout != bPersonalMenuLayout) {
+			if (HMENU menu = MenuLayout_Create(g_hInstance, bPersonalMenuLayout)) {
+				const HMENU old = hmenuMain;
+				hmenuMain = menu;
+				SetMenu(hwnd, bShowMenu ? menu : nullptr);
+				DestroyMenu(old);
+				Chrome_ClearPopupItems();
+			}
+		}
+		SetMenu(hwnd, bShowMenu ? hmenuMain : nullptr);
+		if (bPersonalTabs) Tabs_Initialize();
+		else if (tabsReady && documentTabs.size() <= 1) Tabs_Disable();
+		// Keep a live multi-document session intact if the archive disables tabs.
+		if (bSaveRecentFiles) mruFile.Reload();
+		if (bSaveFindReplace) {
+			mruFind.Reload();
+			mruReplace.Reload();
+		}
+		SciCall_SetTechnology(iRenderingTechnology);
+		SciCall_SetBidirectional(iBidirectional);
+		SciCall_SetIMEInteraction(bUseInlineIME);
+		SciCall_SetViewWS(bViewWhiteSpace ? SCWS_VISIBLEALWAYS : SCWS_INVISIBLE);
+		SciCall_SetViewEOL(bViewEOLs);
+		SciCall_SetWrapMode(fvCurFile.fWordWrap ? iWordWrapMode : SC_WRAP_NONE);
+		SciCall_SetMarginOptions(bWordWrapSelectSubLine ? SC_MARGINOPTION_SUBLINESELECT : SC_MARGINOPTION_NONE);
+		SciCall_SetEndAtLastLine(iEndAtLastLine);
+		SciCall_SetEdgeMode(bMarkLongLines ? iLongLineMode : EDGE_NONE);
+		SciCall_SetEdgeColumn(iLongLinesLimitG);
+		SciCall_SetMultipleSelection(iSelectOption & SelectOption_EnableMultipleSelection);
+		SciCall_SetAutoInsertMask(autoCompletionConfig.fAutoInsertMask);
+		SetWrapVisualFlags();
+	}
+	if (editor || themes) {
+		Style_LoadAll(static_cast<StyleLoadFlag>(StyleLoadFlag_Reload | StyleLoadFlag_Apply));
+		RecreateBars(hwnd, g_hInstance, !editor);
+		UpdateLineNumberWidth();
+		UpdateBookmarkMarginWidth();
+		UpdateFoldMarginWidth();
+		UpdateToolbar();
+		UpdateStatusbar();
+		UpdateWindowTitle();
+		RECT client{};
+		GetClientRect(hwnd, &client);
+		MsgSize(hwnd, SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
+		RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+		SettingsDialog_Refresh();
+	}
 }
 
 //=============================================================================
@@ -2137,6 +3087,13 @@ void MsgSize(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
 		cy -= (rc.bottom - rc.top);
 	}
 
+	if (tabsReady && hwndTabBar) {
+		const int height = MulDiv(34, g_uCurrentDPI, USER_DEFAULT_SCREEN_DPI);
+		SetWindowPos(hwndTabBar, nullptr, 0, y, cx, height, SWP_NOZORDER | SWP_NOACTIVATE);
+		TabBar_UpdateLayout(hwndTabBar);
+		y += height;
+		cy -= height;
+	}
 	SetWindowPos(hwndEdit, nullptr, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
 
 	// resize Statusbar items
@@ -2511,9 +3468,23 @@ void MsgInitMenu(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
 	DisableCmd(hmenu, IDM_EDIT_STREAMCOMMENT, (i & LexerAttr_NoBlockComment));
 
 	CheckCmd(hmenu, IDM_VIEW_SHOW_FOLDING, bShowCodeFolding);
+	CheckCmd(hmenu, IDM_PERSONAL_MENU_LAYOUT, bPersonalMenuLayout);
+	CheckCmd(hmenu, IDM_PERSONAL_TABS, bPersonalTabs);
+	EnableCmd(hmenu, IDM_TAB_CLOSE, tabsReady);
+	CheckCmd(hmenu, IDM_PERSONAL_SEARCH, bPersonalSearch);
+	EnableCmd(hmenu, IDM_GLOBAL_SEARCH, bPersonalSearch);
+	CheckCmd(hmenu, IDM_CLOSE_BACKUP, backupSettingsOnExit);
+	CheckCmd(hmenu, IDM_PERSONAL_WEBDAV, bPersonalWebDAV);
 	CheckCmd(hmenu, IDM_VIEW_USEDEFAULT_CODESTYLE, pLexCurrent->bUseDefaultCodeStyle);
-	i = IDM_VIEW_STYLE_THEME_DEFAULT + np2StyleTheme;
-	CheckMenuRadioItem(hmenu, IDM_VIEW_STYLE_THEME_DEFAULT, IDM_VIEW_STYLE_THEME_DARK, i, MF_BYCOMMAND);
+	CheckCmd(hmenu, IDM_VIEW_STYLE_THEME_DEFAULT, np2StyleTheme == StyleTheme_Default);
+	CheckCmd(hmenu, IDM_VIEW_STYLE_THEME_DARK, np2StyleTheme == StyleTheme_Dark);
+	CheckCmd(hmenu, IDM_STYLE_SOLARIZED_LIGHT, np2StyleTheme == StyleTheme_SolarizedLight);
+	CheckCmd(hmenu, IDM_STYLE_TANGO_WARM_DARK, np2StyleTheme == StyleTheme_TangoWarmDark);
+	CheckCmd(hmenu, IDM_STYLE_GRUVBOX_DARK, np2StyleTheme == StyleTheme_GruvboxDark);
+	CheckCmd(hmenu, IDM_STYLE_GRUVBOX_LIGHT, np2StyleTheme == StyleTheme_GruvboxLight);
+	for (int theme = StyleTheme_GraphiteLight; theme <= StyleTheme_Max; ++theme) {
+		CheckCmd(hmenu, IDM_THEME_GRAPHITELIGHT + theme - StyleTheme_GraphiteLight, np2StyleTheme == theme);
+	}
 
 	CheckCmd(hmenu, IDM_VIEW_WORDWRAP, fvCurFile.fWordWrap);
 	i = IDM_VIEW_FONTQUALITY_DEFAULT + iFontQuality;
@@ -3808,7 +4779,25 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 
 	case IDM_VIEW_STYLE_THEME_DEFAULT:
 	case IDM_VIEW_STYLE_THEME_DARK:
-		Style_OnStyleThemeChanged(LOWORD(wParam) - IDM_VIEW_STYLE_THEME_DEFAULT);
+		ApplyStyleTheme(hwnd, LOWORD(wParam) - IDM_VIEW_STYLE_THEME_DEFAULT);
+		break;
+	case IDM_THEME_GRAPHITELIGHT:
+	case IDM_THEME_GRAPHITEDARK:
+	case IDM_THEME_MISTBLUELIGHT:
+	case IDM_THEME_MISTBLUEDARK:
+	case IDM_THEME_PINELIGHT:
+	case IDM_THEME_PINEDARK:
+	case IDM_THEME_PLUMLIGHT:
+	case IDM_THEME_PLUMDARK:
+	case IDM_THEME_SANDSTONELIGHT:
+	case IDM_THEME_SANDSTONEDARK:
+	case IDM_STYLE_SOLARIZED_LIGHT:
+	case IDM_STYLE_TANGO_WARM_DARK:
+	case IDM_STYLE_GRUVBOX_DARK:
+	case IDM_STYLE_GRUVBOX_LIGHT:
+		ApplyStyleTheme(hwnd, LOWORD(wParam) >= IDM_THEME_GRAPHITELIGHT
+			? StyleTheme_GraphiteLight + LOWORD(wParam) - IDM_THEME_GRAPHITELIGHT
+			: StyleTheme_SolarizedLight + LOWORD(wParam) - IDM_STYLE_SOLARIZED_LIGHT);
 		break;
 
 	case IDM_VIEW_DEFAULT_CODE_FONT:
@@ -4083,6 +5072,133 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 		SetMenu(hwnd, bShowMenu ? hmenuMain : nullptr);
 		break;
 
+	case IDM_PERSONAL_MENU_LAYOUT:
+		if (HMENU menu = MenuLayout_Create(g_hInstance, !bPersonalMenuLayout)) {
+			HMENU old = hmenuMain;
+			bPersonalMenuLayout = !bPersonalMenuLayout;
+			hmenuMain = menu;
+			SetMenu(hwnd, bShowMenu ? menu : nullptr);
+			DestroyMenu(old);
+			Chrome_ClearPopupItems();
+			DrawMenuBar(hwnd);
+			Chrome_ApplyTheme();
+			IniSetBoolEx(INI_SECTION_NAME_SETTINGS, L"PersonalMenuLayout", bPersonalMenuLayout, false);
+		}
+		break;
+	case IDM_PERSONAL_TABS:
+		if (!bPersonalTabs) {
+			bPersonalTabs = true;
+			Tabs_Initialize();
+		} else if (Tabs_CanExit()) {
+			Tabs_Disable();
+			bPersonalTabs = false;
+		}
+		IniSetBoolEx(INI_SECTION_NAME_SETTINGS, L"PersonalTabs", bPersonalTabs, true);
+		break;
+	case IDM_TAB_CLOSE:
+		if (tabsReady) Tabs_CloseCurrent();
+		break;
+	case IDM_TAB_PREV:
+	case IDM_TAB_NEXT:
+		if (tabsReady && documentTabs.size() > 1) {
+			const size_t offset = LOWORD(wParam) == IDM_TAB_NEXT ? 1 : documentTabs.size() - 1;
+			Tabs_SwitchTo((activeTabIndex + offset) % documentTabs.size());
+		}
+		break;
+	case IDM_PERSONAL_SEARCH:
+		bPersonalSearch = !bPersonalSearch;
+		IniSetBoolEx(INI_SECTION_NAME_SETTINGS, L"PersonalSearch", bPersonalSearch, true);
+		break;
+	case IDM_CLOSE_BACKUP:
+		backupSettingsOnExit = !backupSettingsOnExit;
+		IniSetBoolEx(INI_SECTION_NAME_SETTINGS, L"BackupSettingsOnExit", backupSettingsOnExit, true);
+		break;
+	case IDM_ALL_SETTINGS:
+		SettingsDialog_Show(hwnd, hmenuMain);
+		break;
+	case IDM_PERSONAL_CONFIG_MANAGER:
+		SaveSettingsNow(false, true);
+		PersonalStorage_ShowConfigManager(g_hInstance, hwnd, webdavSettings, bPersonalWebDAV, backupSettingsOnExit, ApplyRestoredSettings);
+		break;
+	case IDM_PERSONAL_WEBDAV:
+		if (StrIsEmpty(webdavSettings.url)) {
+			if (!PersonalStorage_ConfigureWebDAV(g_hInstance, hwnd, webdavSettings)) break;
+			IniSetString(INI_SECTION_NAME_SETTINGS, L"WebDAVURL", webdavSettings.url);
+			IniSetString(INI_SECTION_NAME_SETTINGS, L"WebDAVUser", webdavSettings.user);
+			bPersonalWebDAV = true;
+		} else {
+			bPersonalWebDAV = !bPersonalWebDAV;
+		}
+		IniSetBoolEx(INI_SECTION_NAME_SETTINGS, L"PersonalWebDAV", bPersonalWebDAV, true);
+		break;
+	case IDM_WEBDAV_SETTINGS:
+		if (PersonalStorage_ConfigureWebDAV(g_hInstance, hwnd, webdavSettings)) {
+			IniSetString(INI_SECTION_NAME_SETTINGS, L"WebDAVURL", webdavSettings.url);
+			IniSetString(INI_SECTION_NAME_SETTINGS, L"WebDAVUser", webdavSettings.user);
+		}
+		break;
+	case IDM_PERSONAL_GUIDE:
+		ShowPersonalGuide(hwnd);
+		break;
+	case IDM_GLOBAL_SEARCH:
+		if (bPersonalSearch) {
+			GlobalSearch_Show(g_hInstance, hwnd, hmenuMain, mruFile,
+				[](void *) -> std::vector<GlobalSearchTab> {
+					std::vector<GlobalSearchTab> openTabs;
+					if (tabsReady) {
+						for (size_t index = 0; index < documentTabs.size(); ++index) {
+							GlobalSearchTab tab;
+							LPCWSTR path = index == activeTabIndex ? szCurFile : documentTabs[index].path;
+							if (StrNotEmpty(path)) tab.title = PathFindFileName(path);
+							else {
+								WCHAR untitled[128];
+								GetString(IDS_UNTITLED, untitled, COUNTOF(untitled));
+								tab.title = untitled;
+								tab.title += L" (" + std::to_wstring(index + 1) + L")";
+							}
+							tab.document = index == activeTabIndex ? SciCall_GetDocPointer() : documentTabs[index].document;
+							openTabs.push_back(std::move(tab));
+						}
+					}
+					return openTabs;
+				},
+				[](const GlobalSearchResult &result, void *context) {
+					HWND owner = static_cast<HWND>(context);
+				switch (result.action) {
+				case GlobalSearchAction::Command: {
+					MsgInitMenu(owner, reinterpret_cast<WPARAM>(hmenuMain), 0);
+					const UINT state = GetMenuState(hmenuMain, result.command, MF_BYCOMMAND);
+					if (state != UINT(-1) && !(state & (MF_GRAYED | MF_DISABLED))) {
+						SendWMCommand(owner, result.command);
+					} else {
+						MessageBeep(MB_OK);
+					}
+					break;
+				}
+				case GlobalSearchAction::File:
+					FileLoad(FileLoadFlag_Default, result.path);
+					break;
+				case GlobalSearchAction::TextPosition:
+				case GlobalSearchAction::TabText:
+					if (result.action == GlobalSearchAction::TabText) {
+						if (result.tabIndex >= documentTabs.size() || documentTabs[result.tabIndex].document != result.document) break;
+						Tabs_SwitchTo(result.tabIndex);
+					} else if (SciCall_GetDocPointer() != result.document) break;
+					SciCall_GotoPos(result.position);
+					EditEnsureSelectionVisible();
+					break;
+				case GlobalSearchAction::Tab:
+					if (result.tabIndex < documentTabs.size() && documentTabs[result.tabIndex].document == result.document) {
+						Tabs_SwitchTo(result.tabIndex);
+					}
+					break;
+				default:
+					break;
+				}
+				}, hwnd);
+		}
+		break;
+
 	case IDM_VIEW_TOOLBAR:
 		bShowToolbar = !bShowToolbar;
 		if (bShowToolbar) {
@@ -4319,11 +5435,16 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 		ThemedDialogBox(g_hInstance, MAKEINTRESOURCE(IDD_ABOUT), hwnd, AboutDlgProc);
 		break;
 
+	case IDM_HELP_KEYBOARD_SHORTCUTS:
+		DisplayKeyboardShortcuts(hwnd, hmenuMain, hAccMain, hAccFindReplace);
+		break;
+
 	case IDM_CMDLINE_HELP:
 		DisplayCmdLineHelp(hwnd);
 		break;
 
 	case IDM_HELP_PROJECT_HOME:
+	case IDM_HELP_PERSONAL_PROJECT_HOME:
 	case IDM_HELP_LATEST_RELEASE:
 	case IDM_HELP_LATEST_BUILD:
 	case IDM_HELP_REPORT_ISSUE:
@@ -4645,6 +5766,40 @@ LRESULT MsgNotify(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 
 	LPNMHDR pnmh = AsPointer<LPNMHDR>(lParam);
 	const SCNotification * const scn = AsPointer<SCNotification *>(lParam);
+	const ChromePalette toolbarPalette = Chrome_GetPalette();
+	if (pnmh->idFrom == IDC_TOOLBAR && pnmh->code == NM_CUSTOMDRAW && toolbarPalette.enabled) {
+		auto *draw = AsPointer<NMTBCUSTOMDRAW *>(lParam);
+		if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) {
+			HBRUSH brush = CreateSolidBrush(toolbarPalette.toolbar);
+			FillRect(draw->nmcd.hdc, &draw->nmcd.rc, brush);
+			DeleteObject(brush);
+			return CDRF_NOTIFYITEMDRAW;
+		}
+		if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+			draw->clrText = toolbarPalette.text;
+			draw->clrBtnFace = toolbarPalette.toolbar;
+			draw->clrBtnHighlight = toolbarPalette.hover;
+			draw->clrHighlightHotTrack = toolbarPalette.hover;
+			return TBCDRF_USECDCOLORS;
+		}
+	}
+	if (pnmh->idFrom == IDC_DOCUMENT_TABS && pnmh->code == TCN_SELCHANGE) {
+		if (!tabSwitching) Tabs_SwitchTo(static_cast<size_t>(TabCtrl_GetCurSel(hwndTabBar)));
+		return 0;
+	}
+	if (tabsReady && hwndTabBar && pnmh->hwndFrom == TabCtrl_GetToolTips(hwndTabBar)
+		&& pnmh->code == TTN_NEEDTEXTW) {
+		auto *tooltip = AsPointer<NMTTDISPINFOW *>(lParam);
+		const size_t index = static_cast<size_t>(tooltip->hdr.idFrom);
+		if (index < documentTabs.size()) {
+			static WCHAR tooltipPath[MAX_PATH];
+			LPCWSTR path = index == activeTabIndex ? szCurFile : documentTabs[index].path;
+			if (StrNotEmpty(path)) lstrcpynW(tooltipPath, path, COUNTOF(tooltipPath));
+			else GetString(IDS_UNTITLED, tooltipPath, COUNTOF(tooltipPath));
+			tooltip->lpszText = tooltipPath;
+			return 0;
+		}
+	}
 
 	switch (pnmh->idFrom) {
 	case IDC_EDIT:
@@ -5003,6 +6158,10 @@ LRESULT MsgNotify(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 		case NM_CLICK: {
 			LPNMMOUSE pnmm = AsPointer<LPNMMOUSE>(lParam);
 			switch (pnmm->dwItemSpec) {
+			case StatusItem_Encoding:
+				SendWMCommand(hwnd, IDM_ENCODING_SELECT);
+				return TRUE;
+
 			case StatusItem_EolMode:
 				EditEnsureConsistentLineEndings();
 				return TRUE;
@@ -5314,6 +6473,13 @@ void LoadSettings() noexcept {
 	}
 
 	bShowMenu = section.GetBool(L"ShowMenu", true);
+	bPersonalMenuLayout = section.GetBool(L"PersonalMenuLayout", false);
+	bPersonalTabs = section.GetBool(L"PersonalTabs", true);
+	bPersonalSearch = section.GetBool(L"PersonalSearch", true);
+	backupSettingsOnExit = section.GetBool(L"BackupSettingsOnExit", true);
+	bPersonalWebDAV = section.GetBool(L"PersonalWebDAV", true);
+	section.GetString(L"WebDAVURL", L"", webdavSettings.url);
+	section.GetString(L"WebDAVUser", L"", webdavSettings.user);
 	bShowToolbar = section.GetBool(L"ShowToolbar", true);
 	iAutoScaleToolbar = section.GetInt(L"AutoScaleToolbar", USER_DEFAULT_SCREEN_DPI);
 	bShowStatusbar = section.GetBool(L"ShowStatusbar", true);
@@ -5552,6 +6718,13 @@ void SaveSettings(bool bSaveSettingsNow) noexcept {
 	Toolbar_GetButtons(hwndToolbar, TOOLBAR_COMMAND_BASE, tchToolbarButtons, COUNTOF(tchToolbarButtons));
 	section.SetStringEx(L"ToolbarButtons", tchToolbarButtons, DefaultToolbarButtons);
 	section.SetBoolEx(L"ShowMenu", bShowMenu, true);
+	section.SetBoolEx(L"PersonalMenuLayout", bPersonalMenuLayout, false);
+	section.SetBoolEx(L"PersonalTabs", bPersonalTabs, true);
+	section.SetBoolEx(L"PersonalSearch", bPersonalSearch, true);
+	section.SetBoolEx(L"BackupSettingsOnExit", backupSettingsOnExit, true);
+	section.SetBoolEx(L"PersonalWebDAV", bPersonalWebDAV, true);
+	section.SetStringEx(L"WebDAVURL", webdavSettings.url, L"");
+	section.SetStringEx(L"WebDAVUser", webdavSettings.user, L"");
 	section.SetBoolEx(L"ShowToolbar", bShowToolbar, true);
 	section.SetIntEx(L"AutoScaleToolbar", iAutoScaleToolbar, USER_DEFAULT_SCREEN_DPI);
 	section.SetBoolEx(L"ShowStatusbar", bShowStatusbar, true);
@@ -6305,6 +7478,51 @@ void LoadFlags() noexcept {
 void FindIniFile() noexcept {
 	LPCWSTR tchModule = szExeRealPath;
 	const size_t nameIndex = PathFindFileName(tchModule) - tchModule;
+	WCHAR configDir[MAX_PATH]{};
+	if (PersonalStorage_GetDataFolder(configDir, L"Config", true)) {
+		WCHAR directory[MAX_PATH]{};
+		PersonalStorage_GetDataFolder(directory, L"Backups", true);
+		PersonalStorage_GetDataFolder(directory, L"Exports", true);
+		PersonalStorage_GetDataFolder(directory, L"Recovery", true);
+		PathCombineW(szIniFile, configDir, L"Notepad4.ini");
+		WCHAR exeDir[MAX_PATH]{};
+		lstrcpynW(exeDir, tchModule, MAX_PATH);
+		PathRemoveFileSpecW(exeDir);
+		WCHAR legacyDir[MAX_PATH]{};
+		WCHAR legacyMain[MAX_PATH]{};
+		PathCombineW(legacyMain, exeDir, L"Notepad4.ini");
+		if (PathFileExistsW(legacyMain)) lstrcpynW(legacyDir, exeDir, MAX_PATH);
+		else {
+			PWSTR localAppData = nullptr;
+			if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &localAppData))) {
+				PathCombineW(legacyDir, localAppData, WC_NOTEPAD4);
+				CoTaskMemFree(localAppData);
+			}
+		}
+		constexpr LPCWSTR files[] = {
+			L"Notepad4.ini", L"Notepad4 DarkTheme.ini", L"Notepad4 Solarized Light.ini",
+			L"Notepad4 Tango Warm Dark.ini", L"Notepad4 Gruvbox Dark.ini", L"Notepad4 Gruvbox Light.ini"
+		};
+		for (LPCWSTR name : files) {
+			WCHAR target[MAX_PATH]{};
+			if (!PathCombineW(target, configDir, name) || PathFileExistsW(target)) continue;
+			WCHAR source[MAX_PATH]{};
+			if (*legacyDir && PathCombineW(source, legacyDir, name) && PathFileExistsW(source)) {
+				CopyFileW(source, target, TRUE);
+			} else {
+				WCHAR templateName[MAX_PATH]{};
+				if (swprintf_s(templateName, L"%s-default", name) < 0) continue;
+				if (PathCombineW(source, exeDir, templateName) && PathFileExistsW(source)) {
+					CopyFileW(source, target, TRUE);
+				} else if (PathCombineW(source, exeDir, name)) {
+					CopyFileW(source, target, TRUE);
+				}
+			}
+		}
+		PersonalStorage_ApplyPendingImport();
+		CreateIniFile(szIniFile);
+		return;
+	}
 	WCHAR appData[MAX_PATH];
 	LPWSTR lpszIniFile = szIniFile;
 	bool portable = true;
@@ -6757,6 +7975,9 @@ bool FileIO(bool fLoad, LPWSTR pszFile, FileSaveFlag flag, EditFileIOStatus &sta
 //
 //
 bool FileLoad(FileLoadFlag loadFlag, LPCWSTR lpszFile) {
+	if (tabsReady && !tabLoadInternal && !(loadFlag & FileLoadFlag_Reload)) {
+		return Tabs_OpenDocument(loadFlag, lpszFile);
+	}
 	WCHAR tchPath[MAX_PATH];
 	SetStrEmpty(tchPath);
 	bool fSuccess = false;
@@ -7110,6 +8331,25 @@ bool FileSave(FileSaveFlag saveFlag) {
 		}
 
 		if (SaveFileDlg(saveFlag, tchFile, COUNTOF(tchFile), tchInitialDir)) {
+			if (tabsReady && !(saveFlag & FileSaveFlag_SaveCopy)) {
+				bool alreadyOpen = false;
+				for (size_t index = 0; index < documentTabs.size(); ++index) {
+					if (index != activeTabIndex && Tabs_SameFile(documentTabs[index].path, tchFile)) {
+						alreadyOpen = true;
+						break;
+					}
+				}
+				if (alreadyOpen) {
+					const LANGID language = uiLanguage == LANG_USER_DEFAULT ? GetUserDefaultUILanguage() : uiLanguage;
+					const bool chinese = PRIMARYLANGID(language) == LANG_CHINESE
+						&& !IsChineseTraditionalSubLang(SUBLANGID(language));
+					ShowCenteredMessageBox(hwndMain, chinese
+						? L"此文件已在另一个标签页打开。请先切换到该标签页，或选择其它保存位置。"
+						: L"This file is already open in another tab. Switch to that tab or choose another save location.",
+						L"Notepad4", MB_OK | MB_ICONINFORMATION);
+					return false;
+				}
+			}
 			fSuccess = FileIO(false, tchFile, saveFlag, status);
 			if (fSuccess) {
 				if (!(saveFlag & FileSaveFlag_SaveCopy)) {
@@ -8077,16 +9317,11 @@ void AutoSave_Stop(BOOL keepBackup) noexcept {
 LPCWSTR AutoSave_GetDefaultFolder() noexcept {
 	LPWSTR szFolder = szAutoSaveFolder;
 	if (StrIsEmpty(szFolder)) {
-		LPWSTR pszPath = nullptr;
-		const HRESULT hr = SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &pszPath);
-		if (hr == S_OK) {
-			PathCombine(szFolder, pszPath, WC_NOTEPAD4);
-			CoTaskMemFree(pszPath);
-		} else {
+		if (!PersonalStorage_GetDataFolder(szFolder, L"Recovery", true)) {
 			GetModuleFileName(nullptr, szFolder, MAX_PATH);
 			PathRemoveFileSpec(szFolder);
+			PathAppend(szFolder, L"Recovery");
 		}
-		PathAppend(szFolder, L"AutoSave");
 	}
 
 	const DWORD dwFileAttributes = GetFileAttributes(szFolder);

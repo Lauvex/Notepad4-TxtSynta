@@ -75,6 +75,13 @@ void DialogHook_Stop() noexcept {
 	dialogHook.Stop();
 }
 
+int ShowCenteredMessageBox(HWND owner, LPCWSTR text, LPCWSTR title, UINT flags) noexcept {
+	DialogHook_Start(DialogRefData_MessageBox);
+	const int result = MessageBoxW(owner, text, title, flags);
+	DialogHook_Stop();
+	return result;
+}
+
 void DarkMode_Init() noexcept {
 }
 
