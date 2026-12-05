@@ -9,6 +9,7 @@
 #include <shlwapi.h>
 #include <algorithm>
 #include <cstdint>
+#include <string>
 #include <vector>
 #include "config.h"
 #include "SciCall.h"
@@ -56,6 +57,35 @@ static LRESULT CALLBACK TooltipProc(HWND hwnd, UINT message, WPARAM wParam, LPAR
 	return DefSubclassProc(hwnd, message, wParam, lParam);
 }
 
+bool ChineseUI() noexcept {
+	const LANGID language = GetUserDefaultUILanguage();
+	return PRIMARYLANGID(language) == LANG_CHINESE;
+}
+
+void CopyTabPath(HWND owner, const std::wstring &path) noexcept {
+	if (path.empty() || !OpenClipboard(owner)) return;
+	EmptyClipboard();
+	const size_t bytes = (path.size() + 1) * sizeof(wchar_t);
+	HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+	if (memory) {
+		if (void *data = GlobalLock(memory)) {
+			memcpy(data, path.c_str(), bytes);
+			GlobalUnlock(memory);
+			SetClipboardData(CF_UNICODETEXT, memory);
+		} else {
+			GlobalFree(memory);
+		}
+	}
+	CloseClipboard();
+}
+
+void OpenTabFolder(HWND owner, const std::wstring &path) noexcept {
+	if (path.empty()) return;
+	WCHAR folder[MAX_PATH]{};
+	lstrcpynW(folder, path.c_str(), COUNTOF(folder));
+	if (PathRemoveFileSpecW(folder)) ShellExecuteW(owner, L"open", folder, nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 static LRESULT CALLBACK TabSubclassProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
 	UINT_PTR subclassId, DWORD_PTR refData) noexcept {
 	UNREFERENCED_PARAMETER(subclassId);
@@ -80,6 +110,35 @@ static LRESULT CALLBACK TabSubclassProc(HWND hwnd, UINT message, WPARAM wParam, 
 		return PtInRect(&client, point) ? HTCLIENT : HTTRANSPARENT;
 	}
 	if (message >= WM_USER) return DefSubclassProc(hwnd, message, wParam, lParam);
+	if (message == WM_RBUTTONUP && g_host.workspace) {
+		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		const auto layout = TabBar_GetLayout(hwnd);
+		const int index = layout.HitTab(point);
+		if (index < 0 || static_cast<size_t>(index) >= g_host.workspace->documents.size()) return 0;
+		ClientToScreen(hwnd, &point);
+		const bool chinese = ChineseUI();
+		const bool active = static_cast<size_t>(index) == g_host.workspace->active;
+		auto &document = g_host.workspace->documents[static_cast<size_t>(index)];
+		const std::wstring path = active ? g_host.activePath : document.path;
+		HMENU menu = CreatePopupMenu();
+		if (!menu) return 0;
+		AppendMenuW(menu, MF_STRING | (path.empty() ? MF_GRAYED : 0), 1, chinese ? L"复制路径" : L"Copy path");
+		AppendMenuW(menu, MF_STRING | (path.empty() ? MF_GRAYED : 0), 2, chinese ? L"打开所在文件夹" : L"Open containing folder");
+		AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+		AppendMenuW(menu, MF_STRING, 3, document.pinned ? (chinese ? L"取消固定" : L"Unpin tab")
+			: (chinese ? L"固定标签页" : L"Pin tab"));
+		AppendMenuW(menu, MF_STRING, 4, chinese ? L"关闭标签页" : L"Close tab");
+		const UINT selected = TrackPopupMenu(menu,
+			TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, point.x, point.y, 0, hwnd, nullptr);
+		DestroyMenu(menu);
+		if (selected == 1) CopyTabPath(hwnd, path);
+		else if (selected == 2) OpenTabFolder(hwnd, path);
+		else if (selected == 3) {
+			document.pinned = !document.pinned;
+			InvalidateRect(hwnd, nullptr, FALSE);
+		} else if (selected == 4) g_host.closeAt(static_cast<size_t>(index));
+		return 0;
+	}
 	const auto layout = TabBar_GetLayout(hwnd);
 	if (message == WM_TIMER && wParam == animationTimer) {
 		if (dragTarget < 0 || offsets.size() != g_host.workspace->documents.size()) {
