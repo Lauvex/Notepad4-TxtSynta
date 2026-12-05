@@ -27,6 +27,7 @@
 extern LANGID uiLanguage;
 extern DWORD dwAutoSavePeriod;
 extern int iLongLinesLimitG;
+extern int iWrapColumn;
 extern int iAutoSaveOption;
 
 static HWND settingsWindow;
@@ -617,6 +618,10 @@ static void Settings_AddRows(SettingsForm &layout, HMENU menu, LPCWSTR query, LP
 			numberLabel = layout.chinese ? L"长行列数" : L"Long line column";
 			numberValue = fvCurFile.iLongLinesLimit;
 			numberId = IDC_SETTINGS_LONGLINE_LIMIT;
+		} else if (command == IDM_EDIT_COLUMNWRAP) {
+			numberLabel = layout.chinese ? L"列宽" : L"Column";
+			numberValue = iWrapColumn;
+			numberId = IDC_SETTINGS_COLUMN_WRAP;
 		}
 		if (numberLabel) {
 			const int labelWidth = controlWidth / 3;
@@ -929,6 +934,13 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 			iLongLinesLimitG = fvCurFile.iLongLinesLimit = static_cast<int>(limit);
 			SciCall_SetEdgeColumn(static_cast<int>(limit));
 		}
+		Settings_Refresh(dialog);
+		return TRUE;
+	}
+	if (control == IDC_SETTINGS_COLUMN_WRAP && HIWORD(wParam) == EN_KILLFOCUS) {
+		BOOL valid = FALSE;
+		const UINT column = GetDlgItemInt(dialog, IDC_SETTINGS_COLUMN_WRAP, &valid, FALSE);
+		if (valid && column >= 1 && column <= NP2_LONG_LINE_LIMIT) iWrapColumn = static_cast<int>(column);
 		Settings_Refresh(dialog);
 		return TRUE;
 	}
