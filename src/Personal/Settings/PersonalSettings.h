@@ -21,3 +21,5 @@ struct PersonalSettingsValues {
 bool PersonalSettings_Load(LPCWSTR legacyIniPath, PersonalSettingsValues &values);
 bool PersonalSettings_Save(LPCWSTR legacyIniPath, const PersonalSettingsValues &values);
 bool PersonalSettings_Reset(LPCWSTR legacyIniPath);
+bool PersonalSettings_GetWindowSize(LPCWSTR legacyIniPath, int &width, int &height);
+bool PersonalSettings_SetWindowSize(LPCWSTR legacyIniPath, int width, int height);

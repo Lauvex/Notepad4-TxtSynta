@@ -20,6 +20,7 @@
 #include "Personal/Storage/PersonalStorage.h"
 #include "Personal/Theme/PersonalThemes.h"
 #include "Personal/Settings/SettingsDialog.h"
+#include "Personal/Settings/PersonalSettings.h"
 #include "resource.h"
 
 extern LANGID uiLanguage;
@@ -805,6 +806,12 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 		}
 		Settings_Layout(dialog);
 		CenterDlgInParent(dialog);
+		int savedWidth = 0, savedHeight = 0;
+		if (PersonalSettings_GetWindowSize(szIniFile, savedWidth, savedHeight)) {
+			const UINT dpi = GetWindowDPI(dialog);
+			SetWindowPos(dialog, nullptr, 0, 0, MulDiv(savedWidth, dpi, USER_DEFAULT_SCREEN_DPI),
+				MulDiv(savedHeight, dpi, USER_DEFAULT_SCREEN_DPI), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+		}
 		Settings_Fill(dialog);
 		return TRUE;
 	}
@@ -820,6 +827,13 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 		return FALSE;
 	}
 	if (message == WM_CLOSE || (message == WM_COMMAND && LOWORD(wParam) == IDCANCEL)) {
+		RECT client{};
+		if (GetClientRect(dialog, &client)) {
+			const UINT dpi = GetWindowDPI(dialog);
+			PersonalSettings_SetWindowSize(szIniFile,
+				MulDiv(static_cast<int>(client.right), USER_DEFAULT_SCREEN_DPI, dpi),
+				MulDiv(static_cast<int>(client.bottom), USER_DEFAULT_SCREEN_DPI, dpi));
+		}
 		DestroyWindow(dialog);
 		return TRUE;
 	}

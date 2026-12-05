@@ -141,3 +141,22 @@ bool PersonalSettings_Reset(LPCWSTR legacyIniPath) {
 	success = WritePrivateProfileStringW(PersonalSection, VersionKey, VersionValue, path) != FALSE && success;
 	return success;
 }
+
+bool PersonalSettings_GetWindowSize(LPCWSTR legacyIniPath, int &width, int &height) {
+	WCHAR path[MAX_PATH]{};
+	if (!PersonalIniPath(legacyIniPath, path, MAX_PATH)) return false;
+	width = GetPrivateProfileIntW(PersonalSection, L"SettingsWidth", 0, path);
+	height = GetPrivateProfileIntW(PersonalSection, L"SettingsHeight", 0, path);
+	return width >= 320 && height >= 240;
+}
+
+bool PersonalSettings_SetWindowSize(LPCWSTR legacyIniPath, int width, int height) {
+	WCHAR path[MAX_PATH]{};
+	if (!PersonalIniPath(legacyIniPath, path, MAX_PATH)) return false;
+	WCHAR value[32]{};
+	swprintf_s(value, L"%d", width);
+	const bool okWidth = WritePrivateProfileStringW(PersonalSection, L"SettingsWidth", value, path) != FALSE;
+	swprintf_s(value, L"%d", height);
+	const bool okHeight = WritePrivateProfileStringW(PersonalSection, L"SettingsHeight", value, path) != FALSE;
+	return okWidth && okHeight;
+}
