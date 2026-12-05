@@ -829,7 +829,11 @@ void SetWindowLayoutRTL(HWND hwnd, bool bRTL) noexcept {
 //
 void CenterDlgInParentEx(HWND hDlg, HWND hParent) noexcept {
 	RECT dialog{}, parent{};
-	if (!hParent || !GetWindowRect(hParent, &parent) || !GetWindowRect(hDlg, &dialog)) return;
+	if (!hParent || hParent == GetDesktopWindow()) {
+		hParent = GetWindow(hDlg, GW_OWNER);
+		if (!hParent || hParent == GetDesktopWindow()) hParent = GetForegroundWindow();
+	}
+	if (!hParent || hParent == hDlg || !GetWindowRect(hParent, &parent) || !GetWindowRect(hDlg, &dialog)) return;
 	const LONG width = dialog.right - dialog.left;
 	const LONG height = dialog.bottom - dialog.top;
 	LONG x = parent.left + (parent.right - parent.left - width) / 2;
@@ -2751,6 +2755,7 @@ HWND CreateThemedDialogParam(HINSTANCE hInstance, LPCWSTR lpTemplate, HWND hWndP
 	HWND hwnd = CreateDialogIndirectParam(hInstance, pDlgTemplate, hWndParent, lpDialogFunc, dwInitParam);
 	DialogHook_Stop();
 	NP2HeapFree(pDlgTemplate);
+	if (hwnd) CenterDlgInParentEx(hwnd, hWndParent);
 	return hwnd;
 }
 

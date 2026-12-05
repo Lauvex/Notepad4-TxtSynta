@@ -382,7 +382,9 @@ static void Tabs_RecordOpenNotices(const EditFileIOStatus &status) noexcept {
 	auto &notices = tabsReady ? tabWorkspace.Current().notices : startupTabNotices;
 	notices = {};
 	notices.encodingFallback = status.bUnicodeError;
-	notices.mixedLineEndings = !status.bBinaryFile && status.bInconsistent && bWarnLineEndings;
+	// Mixed line endings are reported by the upstream warning dialog; keep the
+	// inline notice bar for encoding/change notices only.
+	notices.mixedLineEndings = false;
 	notices.suggestedEnding = status.iEOLMode;
 	std::copy_n(status.linesCount, COUNTOF(notices.lineEndings), notices.lineEndings);
 	Tabs_RefreshNotice();
