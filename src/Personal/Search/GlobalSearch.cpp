@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <windowsx.h>
 #include <shellapi.h>
 #include <commctrl.h>
 #include <shlwapi.h>
@@ -46,6 +47,8 @@ struct SearchContext {
 	GlobalSearchActionHandler handler;
 	void *handlerContext;
 	bool chinese;
+	bool matchCase = false;
+	bool wholeWord = false;
 	bool updating = false;
 	bool queryChanged = false;
 	bool manuallySized = false;
@@ -77,6 +80,13 @@ void ApplyDialogTheme(HWND dialog) noexcept {
 
 bool Matches(const wchar_t *text, const std::wstring &query) noexcept {
 	return query.empty() || StrStrIW(text, query.c_str()) != nullptr;
+}
+
+int FindFlags(const SearchContext &ctx) noexcept {
+	int flags = 0;
+	if (ctx.matchCase) flags |= SCFIND_MATCHCASE;
+	if (ctx.wholeWord) flags |= SCFIND_WHOLEWORD;
+	return flags;
 }
 
 HTREEITEM AddNode(HWND tree, HTREEITEM parent, const wchar_t *label, LPARAM value) noexcept {
@@ -233,7 +243,7 @@ void AddOpenTabs(SearchContext &ctx, HWND tree, const std::wstring &query) {
 				while (start < end && count < 50) {
 					Sci_TextToFindFull find{{start, end}, needle.data(),
 						static_cast<Sci_PositionU>(needle.size()), {0, 0}};
-					const Sci_Position position = SciCall_FindTextFull(SCFIND_NONE, &find);
+					const Sci_Position position = SciCall_FindTextFull(FindFlags(ctx), &find);
 					if (position < 0) break;
 					const Sci_Line line = SciCall_LineFromPosition(position) + 1;
 					wchar_t label[256];
@@ -282,7 +292,7 @@ void AddTextMatches(SearchContext &ctx, HWND tree, const std::wstring &query) {
 	while (start < end && count < 50) {
 		Sci_TextToFindFull find{{start, end}, needle.data(),
 			static_cast<Sci_PositionU>(needle.size()), {0, 0}};
-		const Sci_Position position = SciCall_FindTextFull(SCFIND_NONE, &find);
+		const Sci_Position position = SciCall_FindTextFull(FindFlags(ctx), &find);
 		if (position < 0) break;
 		wchar_t label[256];
 		const auto line = SciCall_LineFromPosition(position) + 1;
@@ -431,6 +441,25 @@ void ActivateSelection(HWND hwnd, SearchContext &ctx) {
 LRESULT CALLBACK QuerySubclassProc(HWND edit, UINT message, WPARAM wParam, LPARAM lParam,
 	UINT_PTR subclassId, DWORD_PTR refData) noexcept {
 	UNREFERENCED_PARAMETER(refData);
+	if (message == WM_CONTEXTMENU && searchContext) {
+		SearchContext &ctx = *searchContext;
+		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		if (point.x == -1 && point.y == -1) GetCursorPos(&point);
+		HMENU menu = CreatePopupMenu();
+		if (!menu) return 0;
+		AppendMenuW(menu, MF_STRING | (ctx.matchCase ? MF_CHECKED : 0), 1,
+			ctx.chinese ? L"区分大小写" : L"Match case");
+		AppendMenuW(menu, MF_STRING | (ctx.wholeWord ? MF_CHECKED : 0), 2,
+			ctx.chinese ? L"全词匹配" : L"Whole word");
+		const UINT selected = TrackPopupMenu(menu,
+			TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, point.x, point.y, 0, edit, nullptr);
+		DestroyMenu(menu);
+		if (selected == 1) ctx.matchCase = !ctx.matchCase;
+		else if (selected == 2) ctx.wholeWord = !ctx.wholeWord;
+		else return 0;
+		if (searchWindow) Refresh(searchWindow, ctx);
+		return 0;
+	}
 	if (message == WM_NCDESTROY) RemoveWindowSubclass(edit, QuerySubclassProc, subclassId);
 	if (message == WM_PAINT && StyleTheme_IsDark(np2StyleTheme) && GetWindowTextLengthW(edit) == 0) {
 		const LRESULT result = DefSubclassProc(edit, message, wParam, lParam);
