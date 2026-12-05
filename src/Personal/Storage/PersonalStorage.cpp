@@ -1081,6 +1081,7 @@ void RefreshVersionHistory(HWND dialog, ConfigManagerContext &context) {
 	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_CREATE_VERSION), !cloud || canUseCloud);
 	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_REFRESH), !cloud || canUseCloud);
 	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_RESTORE_VERSION), FALSE);
+	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_DELETE_VERSION), FALSE);
 	const HWND list = GetDlgItem(dialog, IDC_CONFIG_VERSIONS);
 	ListBox_ResetContent(list);
 	context.versions.clear();
@@ -1121,6 +1122,38 @@ void RefreshVersionHistory(HWND dialog, ConfigManagerContext &context) {
 	}
 	SetDlgItemTextW(dialog, IDC_CONFIG_HISTORY_STATUS, message);
 	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_RESTORE_VERSION), !context.versions.empty());
+	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_DELETE_VERSION), !context.versions.empty());
+}
+
+void DeleteSelectedVersion(HWND dialog, ConfigManagerContext &context) {
+	const HWND list = GetDlgItem(dialog, IDC_CONFIG_VERSIONS);
+	const int index = ListBox_GetCurSel(list);
+	if (index < 0 || static_cast<size_t>(index) >= context.versions.size()) return;
+	const std::wstring name = context.versions[static_cast<size_t>(index)];
+	WCHAR prompt[512]{};
+	swprintf_s(prompt, LocalText(L"Delete the selected backup version?\n\n%s",
+		L"确定删除选中的备份版本？\n\n%s"), name.c_str());
+	if (ShowCenteredMessageBox(dialog, prompt, LocalText(L"Delete Backup", L"删除备份"),
+		MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+	const bool cloud = IsCloudHistory(dialog);
+	DWORD status = 0;
+	bool deleted = false;
+	if (cloud) {
+		deleted = TransferWebDAV(context.cloud, nullptr, name.c_str(), false, status, L"DELETE");
+	} else {
+		WCHAR folder[MAX_PATH]{}, path[MAX_PATH]{};
+		deleted = PersonalStorage_GetDataFolder(folder, BackupFolder, false)
+			&& PathCombineW(path, folder, name.c_str()) && DeleteFileW(path);
+	}
+	if (!deleted) {
+		WCHAR message[256]{};
+		swprintf_s(message, cloud ? LocalText(L"Could not delete the WebDAV version (HTTP %lu).",
+			L"无法删除 WebDAV 版本（HTTP %lu）。") : LocalText(L"Could not delete the local backup.",
+			L"无法删除本地备份。"), status);
+		ShowCenteredMessageBox(dialog, message, LocalText(L"Delete Backup", L"删除备份"), MB_OK | MB_ICONERROR);
+		return;
+	}
+	RefreshVersionHistory(dialog, context);
 }
 
 void SaveBackupLimit(HWND dialog, ConfigManagerContext &context) noexcept {
@@ -1330,6 +1363,16 @@ INT_PTR CALLBACK ConfigManagerDialogProc(HWND dialog, UINT message, WPARAM wPara
 	case IDC_CONFIG_SOURCE_LOCAL:
 	case IDC_CONFIG_SOURCE_CLOUD:
 		if (HIWORD(wParam) == BN_CLICKED) RefreshVersionHistory(dialog, context);
+		return TRUE;
+	case IDC_CONFIG_VERSIONS:
+		if (HIWORD(wParam) == LBN_SELCHANGE) {
+			const bool selected = SendDlgItemMessageW(dialog, IDC_CONFIG_VERSIONS, LB_GETCURSEL, 0, 0) >= 0;
+			EnableWindow(GetDlgItem(dialog, IDC_CONFIG_RESTORE_VERSION), selected);
+			EnableWindow(GetDlgItem(dialog, IDC_CONFIG_DELETE_VERSION), selected);
+		}
+		return TRUE;
+	case IDC_CONFIG_DELETE_VERSION:
+		DeleteSelectedVersion(dialog, context);
 		return TRUE;
 	case IDC_CONFIG_REFRESH:
 		RefreshVersionHistory(dialog, context);
