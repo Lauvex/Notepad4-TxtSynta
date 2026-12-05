@@ -1,0 +1,96 @@
+#include "PersonalSettings.h"
+
+#include <shlwapi.h>
+#include <cstddef>
+#include <cwchar>
+
+namespace {
+
+constexpr LPCWSTR PersonalSection = L"Personal";
+constexpr LPCWSTR LegacySection = L"Settings";
+
+enum class Kind { Bool, String };
+
+struct Entry {
+	LPCWSTR key;
+	Kind kind;
+	size_t offset;
+	bool boolDefault;
+	LPCWSTR stringDefault;
+	int capacity;
+};
+
+constexpr Entry entries[] = {
+	{L"PersonalTabs", Kind::Bool, offsetof(PersonalSettingsValues, tabs), true, nullptr, 0},
+	{L"PersonalSearch", Kind::Bool, offsetof(PersonalSettingsValues, search), true, nullptr, 0},
+	{L"PersonalMenuLayout", Kind::Bool, offsetof(PersonalSettingsValues, menuLayout), true, nullptr, 0},
+	{L"BackupSettingsOnExit", Kind::Bool, offsetof(PersonalSettingsValues, backupOnExit), true, nullptr, 0},
+	{L"PersonalWebDAV", Kind::Bool, offsetof(PersonalSettingsValues, webdavEnabled), true, nullptr, 0},
+	{L"WebDAVURL", Kind::String,
+		offsetof(PersonalSettingsValues, webdav) + offsetof(WebDAVSettings, url), false, L"", 1024},
+	{L"WebDAVUser", Kind::String,
+		offsetof(PersonalSettingsValues, webdav) + offsetof(WebDAVSettings, user), false, L"", 128},
+};
+
+bool PersonalIniPath(LPCWSTR legacyIniPath, LPWSTR path, int capacity) noexcept {
+	if (!legacyIniPath || !*legacyIniPath || !path || capacity <= 0) return false;
+	lstrcpynW(path, legacyIniPath, capacity);
+	if (!PathRemoveFileSpecW(path)) return false;
+	return PathAppendW(path, L"Personal.ini") != FALSE;
+}
+
+bool ReadBool(LPCWSTR path, LPCWSTR section, LPCWSTR key, bool defaultValue) noexcept {
+	return GetPrivateProfileIntW(section, key, defaultValue ? 1 : 0, path) != 0;
+}
+
+bool WriteEntry(LPCWSTR path, const Entry &entry, const PersonalSettingsValues &values) noexcept {
+	const auto *base = reinterpret_cast<const unsigned char *>(&values);
+	if (entry.kind == Kind::Bool) {
+		const bool value = *reinterpret_cast<const bool *>(base + entry.offset);
+		return WritePrivateProfileStringW(PersonalSection, entry.key, value ? L"1" : L"0", path) != FALSE;
+	}
+	const auto *value = reinterpret_cast<LPCWSTR>(base + entry.offset);
+	return WritePrivateProfileStringW(PersonalSection, entry.key, value, path) != FALSE;
+}
+
+} // namespace
+
+bool PersonalSettings_Load(LPCWSTR legacyIniPath, PersonalSettingsValues &values) {
+	values = {};
+	WCHAR path[MAX_PATH]{};
+	if (!PersonalIniPath(legacyIniPath, path, MAX_PATH)) return false;
+	const bool existing = PathFileExistsW(path) != FALSE;
+	const LPCWSTR source = existing ? path : legacyIniPath;
+	const LPCWSTR section = existing ? PersonalSection : LegacySection;
+	if (!source || !*source) return false;
+	auto *base = reinterpret_cast<unsigned char *>(&values);
+	for (const auto &entry : entries) {
+		if (entry.kind == Kind::Bool) {
+			*reinterpret_cast<bool *>(base + entry.offset) = ReadBool(source, section, entry.key, entry.boolDefault);
+		} else {
+			auto *value = reinterpret_cast<LPWSTR>(base + entry.offset);
+			GetPrivateProfileStringW(section, entry.key, entry.stringDefault, value, entry.capacity, source);
+		}
+	}
+	if (!existing) {
+		// First run with the new layout: move the legacy [Settings] values into
+		// Personal.ini and remove them from the upstream section so the two files
+		// never carry the same key.
+		if (PersonalSettings_Save(legacyIniPath, values)) {
+			for (const auto &entry : entries) {
+				WritePrivateProfileStringW(LegacySection, entry.key, nullptr, legacyIniPath);
+			}
+		}
+	}
+	return true;
+}
+
+bool PersonalSettings_Save(LPCWSTR legacyIniPath, const PersonalSettingsValues &values) {
+	WCHAR path[MAX_PATH]{};
+	if (!PersonalIniPath(legacyIniPath, path, MAX_PATH)) return false;
+	bool success = true;
+	for (const auto &entry : entries) {
+		success = WriteEntry(path, entry, values) && success;
+	}
+	return success;
+}

@@ -580,12 +580,18 @@ constexpr LPCWSTR ConfigFileNames[] = {
 	L"Notepad4 Sandstone Dark.ini",
 	L"Notepad4 Custom 1.ini", L"Notepad4 Custom 2.ini", L"Notepad4 Custom 3.ini",
 	L"SyntaxConfigs", // Virtual archive entry, not a file in the Config directory.
+	L"Personal.ini", // Personal settings schema; kept after the virtual entry for archive compatibility.
 };
 constexpr unsigned char ConfigArchiveMagic[] = {'N', '4', 'C', 'F', 'G', '0', '1', 0};
 constexpr size_t MaxConfigFileSize = 4 * 1024 * 1024;
 constexpr size_t MaxConfigArchiveSize = 32 * 1024 * 1024;
-constexpr uint32_t SyntaxConfigIndex = static_cast<uint32_t>(std::size(ConfigFileNames) - 1);
+// Archive indexes are fixed for compatibility. SyntaxConfigs stays at 19 and
+// Personal.ini is appended as index 20 so existing .n4cfg files keep working.
+constexpr uint32_t SyntaxConfigIndex = static_cast<uint32_t>(std::size(ConfigFileNames) - 2);
+constexpr uint32_t PersonalConfigIndex = static_cast<uint32_t>(std::size(ConfigFileNames) - 1);
+static_assert(SyntaxConfigIndex == 20, "keep the archive index of the syntax entry stable");
 constexpr uint32_t SyntaxConfigFile = 1u << SyntaxConfigIndex;
+constexpr uint32_t PersonalConfigFile = 1u << PersonalConfigIndex;
 
 constexpr uint32_t AllConfigFiles = (1u << std::size(ConfigFileNames)) - 1;
 // Archive file indexes are fixed for compatibility with existing .n4cfg files.
@@ -595,8 +601,8 @@ constexpr struct {
 	int control;
 	uint32_t files;
 } ConfigRestoreModules[] = {
-	{IDC_CONFIG_RESTORE_EDITOR, EditorConfigFile},
-	{IDC_CONFIG_RESTORE_THEMES, AllConfigFiles & ~(EditorConfigFile | MatepathConfigFile | SyntaxConfigFile)},
+	{IDC_CONFIG_RESTORE_EDITOR, EditorConfigFile | PersonalConfigFile},
+	{IDC_CONFIG_RESTORE_THEMES, AllConfigFiles & ~(EditorConfigFile | PersonalConfigFile | MatepathConfigFile | SyntaxConfigFile)},
 	{IDC_CONFIG_RESTORE_SYNTAX, SyntaxConfigFile},
 	{IDC_CONFIG_RESTORE_MATEPATH, MatepathConfigFile},
 };

@@ -39,6 +39,7 @@
 #include "Helpers.h"
 #include "DarkMode.h"
 #include "Personal/Settings/MenuLayout.h"
+#include "Personal/Settings/PersonalSettings.h"
 #include "Personal/Search/GlobalSearch.h"
 #include "Personal/Storage/PersonalStorage.h"
 #include "Notepad4.h"
@@ -141,6 +142,18 @@ static const TBBUTTON tbbMainWnd[] =
 
 WCHAR	szIniFile[MAX_PATH];
 WCHAR szExeRealPath[MAX_PATH];
+
+// Persist the in-memory personal settings through the Personal.ini schema.
+static void PersonalSettings_SaveCurrent() noexcept {
+	PersonalSettingsValues values;
+	values.tabs = bPersonalTabs;
+	values.search = bPersonalSearch;
+	values.menuLayout = bPersonalMenuLayout;
+	values.backupOnExit = backupSettingsOnExit;
+	values.webdavEnabled = bPersonalWebDAV;
+	values.webdav = webdavSettings;
+	PersonalSettings_Save(szIniFile, values);
+}
 static bool bSaveSettings;
 bool	bSaveRecentFiles;
 int iMaxRecentFiles;
@@ -1464,7 +1477,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 
 	// Command Line, Ini File and Flags
 	FindIniFile();
-	bPersonalTabs = IniGetInt(INI_SECTION_NAME_SETTINGS, L"PersonalTabs", 1) != 0;
+	{
+		PersonalSettingsValues personal;
+		PersonalSettings_Load(szIniFile, personal);
+		bPersonalTabs = personal.tabs;
+		bPersonalSearch = personal.search;
+		bPersonalMenuLayout = personal.menuLayout;
+		backupSettingsOnExit = personal.backupOnExit;
+		bPersonalWebDAV = personal.webdavEnabled;
+		webdavSettings = personal.webdav;
+	}
 	ParseCommandLine();
 	const bool explicitNewWindow = flagNoReuseWindow;
 	LoadFlags();
@@ -5458,7 +5480,7 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 			Chrome_ClearPopupItems();
 			DrawMenuBar(hwnd);
 			Chrome_ApplyTheme();
-			IniSetBoolEx(INI_SECTION_NAME_SETTINGS, L"PersonalMenuLayout", bPersonalMenuLayout, MenuLayout_DefaultGrouped);
+			PersonalSettings_SaveCurrent();
 		}
 		break;
 	case IDM_PERSONAL_TABS:
@@ -5479,7 +5501,7 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 			Tabs_Disable();
 			bPersonalTabs = false;
 		}
-		IniSetBoolEx(INI_SECTION_NAME_SETTINGS, L"PersonalTabs", bPersonalTabs, true);
+		PersonalSettings_SaveCurrent();
 		break;
 	case IDM_TAB_CLOSE:
 		if (tabsReady) Tabs_CloseCurrent();
@@ -5493,11 +5515,11 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 		break;
 	case IDM_PERSONAL_SEARCH:
 		bPersonalSearch = !bPersonalSearch;
-		IniSetBoolEx(INI_SECTION_NAME_SETTINGS, L"PersonalSearch", bPersonalSearch, true);
+		PersonalSettings_SaveCurrent();
 		break;
 	case IDM_CLOSE_BACKUP:
 		backupSettingsOnExit = !backupSettingsOnExit;
-		IniSetBoolEx(INI_SECTION_NAME_SETTINGS, L"BackupSettingsOnExit", backupSettingsOnExit, true);
+		PersonalSettings_SaveCurrent();
 		break;
 	case IDM_ALL_SETTINGS:
 		SettingsDialog_Show(hwnd, hmenuMain);
@@ -5509,18 +5531,15 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 	case IDM_PERSONAL_WEBDAV:
 		if (StrIsEmpty(webdavSettings.url)) {
 			if (!PersonalStorage_ConfigureWebDAV(g_hInstance, hwnd, webdavSettings)) break;
-			IniSetString(INI_SECTION_NAME_SETTINGS, L"WebDAVURL", webdavSettings.url);
-			IniSetString(INI_SECTION_NAME_SETTINGS, L"WebDAVUser", webdavSettings.user);
 			bPersonalWebDAV = true;
 		} else {
 			bPersonalWebDAV = !bPersonalWebDAV;
 		}
-		IniSetBoolEx(INI_SECTION_NAME_SETTINGS, L"PersonalWebDAV", bPersonalWebDAV, true);
+		PersonalSettings_SaveCurrent();
 		break;
 	case IDM_WEBDAV_SETTINGS:
 		if (PersonalStorage_ConfigureWebDAV(g_hInstance, hwnd, webdavSettings)) {
-			IniSetString(INI_SECTION_NAME_SETTINGS, L"WebDAVURL", webdavSettings.url);
-			IniSetString(INI_SECTION_NAME_SETTINGS, L"WebDAVUser", webdavSettings.user);
+			PersonalSettings_SaveCurrent();
 		}
 		break;
 	case IDM_PERSONAL_GUIDE:
@@ -6866,13 +6885,16 @@ void LoadSettings() noexcept {
 	}
 
 	bShowMenu = section.GetBool(L"ShowMenu", true);
-	bPersonalMenuLayout = section.GetBool(L"PersonalMenuLayout", MenuLayout_DefaultGrouped);
-	bPersonalTabs = section.GetBool(L"PersonalTabs", true);
-	bPersonalSearch = section.GetBool(L"PersonalSearch", true);
-	backupSettingsOnExit = section.GetBool(L"BackupSettingsOnExit", true);
-	bPersonalWebDAV = section.GetBool(L"PersonalWebDAV", true);
-	section.GetString(L"WebDAVURL", L"", webdavSettings.url);
-	section.GetString(L"WebDAVUser", L"", webdavSettings.user);
+	{
+		PersonalSettingsValues personal;
+		PersonalSettings_Load(szIniFile, personal);
+		bPersonalMenuLayout = personal.menuLayout;
+		bPersonalTabs = personal.tabs;
+		bPersonalSearch = personal.search;
+		backupSettingsOnExit = personal.backupOnExit;
+		bPersonalWebDAV = personal.webdavEnabled;
+		webdavSettings = personal.webdav;
+	}
 	bShowToolbar = section.GetBool(L"ShowToolbar", true);
 	iAutoScaleToolbar = section.GetInt(L"AutoScaleToolbar", USER_DEFAULT_SCREEN_DPI);
 	bShowStatusbar = section.GetBool(L"ShowStatusbar", true);
@@ -7111,13 +7133,6 @@ void SaveSettings(bool bSaveSettingsNow) noexcept {
 	Toolbar_GetButtons(hwndToolbar, TOOLBAR_COMMAND_BASE, tchToolbarButtons, COUNTOF(tchToolbarButtons));
 	section.SetStringEx(L"ToolbarButtons", tchToolbarButtons, DefaultToolbarButtons);
 	section.SetBoolEx(L"ShowMenu", bShowMenu, true);
-	section.SetBoolEx(L"PersonalMenuLayout", bPersonalMenuLayout, MenuLayout_DefaultGrouped);
-	section.SetBoolEx(L"PersonalTabs", bPersonalTabs, true);
-	section.SetBoolEx(L"PersonalSearch", bPersonalSearch, true);
-	section.SetBoolEx(L"BackupSettingsOnExit", backupSettingsOnExit, true);
-	section.SetBoolEx(L"PersonalWebDAV", bPersonalWebDAV, true);
-	section.SetStringEx(L"WebDAVURL", webdavSettings.url, L"");
-	section.SetStringEx(L"WebDAVUser", webdavSettings.user, L"");
 	section.SetBoolEx(L"ShowToolbar", bShowToolbar, true);
 	section.SetIntEx(L"AutoScaleToolbar", iAutoScaleToolbar, USER_DEFAULT_SCREEN_DPI);
 	section.SetBoolEx(L"ShowStatusbar", bShowStatusbar, true);
@@ -7125,6 +7140,7 @@ void SaveSettings(bool bSaveSettingsNow) noexcept {
 
 	SaveIniSection(INI_SECTION_NAME_SETTINGS, pIniSectionBuf);
 	NP2HeapFree(pIniSectionBuf);
+	PersonalSettings_SaveCurrent();
 	// Scintilla Styles
 	Style_Save();
 }

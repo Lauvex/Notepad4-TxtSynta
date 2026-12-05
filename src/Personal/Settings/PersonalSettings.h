@@ -1,0 +1,19 @@
+#pragma once
+
+#include <windows.h>
+#include "Personal/Storage/PersonalStorage.h"
+
+// Personal settings live in Config\Personal.ini instead of the upstream
+// [Settings] section. The schema below is the single source of truth used by
+// load, save and (later) the settings window and reset logic.
+struct PersonalSettingsValues {
+	bool tabs = true;
+	bool search = true;
+	bool menuLayout = true;
+	bool backupOnExit = true;
+	bool webdavEnabled = true;
+	WebDAVSettings webdav{};
+};
+
+bool PersonalSettings_Load(LPCWSTR legacyIniPath, PersonalSettingsValues &values);
+bool PersonalSettings_Save(LPCWSTR legacyIniPath, const PersonalSettingsValues &values);
