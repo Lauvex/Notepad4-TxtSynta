@@ -1267,16 +1267,31 @@ void ShowArchivePreview(HWND dialog, ConfigManagerContext &context, int index) {
 			| (static_cast<uint32_t>(archive[offset + 2]) << 16) | (static_cast<uint32_t>(archive[offset + 3]) << 24);
 	};
 	const uint32_t count = getU32(8);
+	WCHAR configDir[MAX_PATH]{};
+	PersonalStorage_GetDataFolder(configDir, L"Config", false);
 	size_t offset = 12;
 	std::wstring preview;
+	WCHAR header[96]{};
+	swprintf_s(header, LocalText(L"Archive contents (%u files)\n\n", L"归档内容（%u 个文件）\n\n"), count);
+	preview = header;
 	for (uint32_t i = 0; i < count && offset + 12 <= archive.size(); ++i) {
 		const uint32_t fileIndex = getU32(offset);
 		const uint32_t length = getU32(offset + 4);
 		offset += 12;
 		if (offset + length > archive.size()) break;
 		const LPCWSTR name = fileIndex < std::size(ConfigFileNames) ? ConfigFileNames[fileIndex] : L"(unknown)";
-		WCHAR line[256]{};
-		swprintf_s(line, L"%s  ·  %.1f KB\n", name, static_cast<double>(length) / 1024.0);
+		const LPCWSTR status = [&]() noexcept -> LPCWSTR {
+			WCHAR currentPath[MAX_PATH]{};
+			if (!*configDir || !PathCombineW(currentPath, configDir, name)) return LocalText(L"New", L"新增");
+			std::vector<unsigned char> current;
+			if (!ReadAllBytes(currentPath, current, MaxConfigArchiveSize)) return LocalText(L"New", L"新增");
+			if (current.size() == length && std::memcmp(current.data(), archive.data() + offset, length) == 0) {
+				return LocalText(L"Unchanged", L"相同");
+			}
+			return LocalText(L"Changed", L"修改");
+		}();
+		WCHAR line[320]{};
+		swprintf_s(line, L"%s  ·  %s  ·  %.1f KB\n", name, status, static_cast<double>(length) / 1024.0);
 		preview += line;
 		offset += length;
 	}
