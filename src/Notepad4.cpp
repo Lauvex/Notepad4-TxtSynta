@@ -163,6 +163,7 @@ static void PersonalSettings_SaveCurrent() noexcept {
 	values.searchMatchCase = searchCase;
 	values.searchWholeWord = searchWhole;
 	values.searchRegex = searchRegex;
+	GlobalSearch_GetHistory(values.searchHistory, static_cast<int>(std::size(values.searchHistory)));
 	values.restoreTabs = bRestoreSessionTabs;
 	PersonalSettings_SaveTabSession(values);
 	values.webdav = webdavSettings;
@@ -749,6 +750,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 		bPersonalWebDAV = personal.webdavEnabled;
 		personalGuideVersion = personal.guideVersion;
 		GlobalSearch_SetOptions(personal.searchMatchCase, personal.searchWholeWord, personal.searchRegex);
+		GlobalSearch_SetHistory(personal.searchHistory);
 		bRestoreSessionTabs = personal.restoreTabs;
 		lstrcpynW(startupSessionTabs, personal.sessionTabs, COUNTOF(startupSessionTabs));
 		webdavSettings = personal.webdav;
@@ -6136,6 +6138,7 @@ void LoadSettings() noexcept {
 		bPersonalWebDAV = personal.webdavEnabled;
 		personalGuideVersion = personal.guideVersion;
 		GlobalSearch_SetOptions(personal.searchMatchCase, personal.searchWholeWord, personal.searchRegex);
+		GlobalSearch_SetHistory(personal.searchHistory);
 		bRestoreSessionTabs = personal.restoreTabs;
 		lstrcpynW(startupSessionTabs, personal.sessionTabs, COUNTOF(startupSessionTabs));
 		webdavSettings = personal.webdav;

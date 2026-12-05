@@ -18,6 +18,7 @@ struct PersonalSettingsValues {
 	bool searchRegex = false;
 	bool restoreTabs = true;
 	WCHAR sessionTabs[8192]{};
+	WCHAR searchHistory[4096]{};
 	WebDAVSettings webdav{};
 };
 

@@ -745,6 +745,31 @@ void GlobalSearch_GetOptions(bool &matchCase, bool &wholeWord, bool &useRegex) n
 	useRegex = g_searchRegex;
 }
 
+void GlobalSearch_SetHistory(LPCWSTR history) noexcept {
+	g_searchHistory.clear();
+	if (!history) return;
+	const wchar_t *p = history;
+	while (*p) {
+		const wchar_t *next = wcschr(p, L'|');
+		const size_t length = next ? static_cast<size_t>(next - p) : wcslen(p);
+		if (length) g_searchHistory.emplace_back(p, length);
+		if (g_searchHistory.size() >= 10) break;
+		if (!next) break;
+		p = next + 1;
+	}
+}
+
+void GlobalSearch_GetHistory(LPWSTR history, int capacity) noexcept {
+	if (!history || capacity <= 0) return;
+	history[0] = 0;
+	for (size_t i = 0; i < g_searchHistory.size(); ++i) {
+		if (i) lstrcatW(history, L"|");
+		lstrcatW(history, g_searchHistory[i].c_str());
+		if (lstrlenW(history) >= capacity - 1) break;
+	}
+	history[capacity - 1] = 0;
+}
+
 void GlobalSearch_Show(HINSTANCE resources, HWND owner, const HMENU &menu,
 	const MRUList &recentFiles, GlobalSearchTabProvider tabProvider,
 	GlobalSearchActionHandler handler, void *handlerContext) {
