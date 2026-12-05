@@ -17,3 +17,4 @@ struct PersonalSettingsValues {
 
 bool PersonalSettings_Load(LPCWSTR legacyIniPath, PersonalSettingsValues &values);
 bool PersonalSettings_Save(LPCWSTR legacyIniPath, const PersonalSettingsValues &values);
+bool PersonalSettings_Reset(LPCWSTR legacyIniPath);

@@ -94,3 +94,14 @@ bool PersonalSettings_Save(LPCWSTR legacyIniPath, const PersonalSettingsValues &
 	}
 	return success;
 }
+
+bool PersonalSettings_Reset(LPCWSTR legacyIniPath) {
+	WCHAR path[MAX_PATH]{};
+	if (!PersonalIniPath(legacyIniPath, path, MAX_PATH)) return false;
+	const PersonalSettingsValues defaults;
+	bool success = true;
+	for (const auto &entry : entries) {
+		success = WriteEntry(path, entry, defaults) && success;
+	}
+	return success;
+}

@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 #include "Personal/Storage/PersonalStorage.h"
+#include "Personal/Settings/PersonalSettings.h"
 #include "Helpers.h"
 #include "DarkMode.h"
 #include "Styles.h"
@@ -1421,6 +1422,8 @@ bool PersonalStorage_ResetSettings() noexcept {
 		PutU32(archive, ConfigChecksum(bytes));
 		archive.insert(archive.end(), bytes.begin(), bytes.end());
 	}
+	WCHAR iniPath[MAX_PATH]{};
+	if (!PathCombineW(iniPath, folder, L"Notepad4.ini") || !PersonalSettings_Reset(iniPath)) return false;
 	return WriteAllBytesAtomic(pending, archive);
 }
 

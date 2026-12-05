@@ -765,6 +765,8 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 		if (ShowCenteredMessageBox(dialog, cn ? L"下次启动时恢复全部默认设置？" : L"Restore all factory settings on next launch?",
 			L"Notepad4", MB_YESNO | MB_DEFBUTTON2) == IDYES) {
 			const bool ok = PersonalStorage_ResetSettings();
+			if (ok) LoadSettings();
+			Settings_Fill(dialog);
 			ShowCenteredMessageBox(dialog, ok ? (cn ? L"请关闭应用后重新启动。" : L"Close and restart to apply.")
 				: (cn ? L"缺少默认配置文件，未执行重置。" : L"Factory configuration files are unavailable."), L"Notepad4", MB_OK);
 		}

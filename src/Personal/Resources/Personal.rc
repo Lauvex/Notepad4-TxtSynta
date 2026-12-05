@@ -116,3 +116,24 @@ BEGIN
     PUSHBUTTON "Restore from File...",IDC_CONFIG_IMPORT,109,302,100,17
     DEFPUSHBUTTON "Close",IDCANCEL,319,302,66,17
 END
+
+STRINGTABLE
+BEGIN
+    IDS_TAB_NOTICE_EOL "Mixed line endings (CRLF %s, LF %s, CR %s)"
+    IDS_TAB_NOTICE_CONVERT "Normalize"
+    IDS_TAB_NOTICE_KEEP "Keep editing"
+    IDS_TAB_NOTICE_DISMISS "Dismiss"
+    IDS_TAB_NOTICE_ENCODING "Unicode decoding failed. Check the encoding before saving."
+    IDS_TAB_NOTICE_CHANGED "This file changed on disk. Reloading will replace the document contents."
+    IDS_TAB_NOTICE_MISSING "This file is missing from disk."
+    IDS_TAB_NOTICE_SAVE_CONFLICT "This file changed on disk. Confirm before replacing it."
+    IDS_TAB_NOTICE_ENCODING_LOSS "Some characters cannot be saved in the selected encoding."
+    IDS_TAB_NOTICE_RELOAD "Reload file"
+    IDS_TAB_NOTICE_RECREATE "Recreate file"
+    IDS_TAB_NOTICE_OVERWRITE "Replace file"
+    IDS_TAB_NOTICE_SAVE_ANYWAY "Save anyway"
+    IDS_TAB_PIN "Pin tab"
+    IDS_TAB_UNPIN "Unpin tab"
+    IDS_TAB_CLOSE "Close tab"
+    IDS_TAB_CLOSE_PINNED "Unpin this tab before closing it"
+END

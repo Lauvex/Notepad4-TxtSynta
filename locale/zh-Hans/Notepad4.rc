@@ -1867,23 +1867,6 @@ BEGIN
     IDS_ASK_ENCODING2       "您即将更改一个空文件的编码，从 ANSI 到非 ANSI。请注意，这将清除编辑历史，因历史记录无法与新的编码同步。要继续吗？"
     IDS_ERR_ENCODINGNA      "您的系统上没有所选编码的代码页转换表。"
     IDS_ERR_UNICODE         "转换该 Unicode 文件时出错。\n如果保存该文件，数据将会丢失！"
-    IDS_TAB_NOTICE_EOL "换行符不一致（CRLF %s 行，LF %s 行，CR %s 行）"
-    IDS_TAB_NOTICE_CONVERT "统一换行符"
-    IDS_TAB_NOTICE_KEEP "保留原样"
-    IDS_TAB_NOTICE_DISMISS "关闭提示"
-    IDS_TAB_NOTICE_ENCODING "Unicode 解码失败，请在保存前检查文件编码。"
-    IDS_TAB_NOTICE_CHANGED "磁盘上的文件已更改，重新载入会替换当前内容。"
-    IDS_TAB_NOTICE_MISSING "磁盘上的文件已不存在。"
-    IDS_TAB_NOTICE_SAVE_CONFLICT "磁盘上的文件已更改，请确认是否覆盖。"
-    IDS_TAB_NOTICE_ENCODING_LOSS "当前编码无法保存部分字符。"
-    IDS_TAB_NOTICE_RELOAD "重新载入"
-    IDS_TAB_NOTICE_RECREATE "重新创建文件"
-    IDS_TAB_NOTICE_OVERWRITE "覆盖文件"
-    IDS_TAB_NOTICE_SAVE_ANYWAY "仍然保存"
-    IDS_TAB_PIN "固定标签页"
-    IDS_TAB_UNPIN "取消固定"
-    IDS_TAB_CLOSE "关闭标签页"
-    IDS_TAB_CLOSE_PINNED "请先取消固定，再关闭标签页"
     IDS_BINARY_FILE_OPENED  "这不太像是一个文本文件，因此以只读模式打开，\n以防止意外的编辑造成文件损坏。"
 #if NP2_ENABLE_APP_LOCALIZATION_DLL
     IDS_CHANGE_LANG_RESTART "更改界面语言需要重新启动 Notepad4，现在就重新启动吗？"
@@ -2179,7 +2162,8 @@ END
 //
 // Generated from the TEXTINCLUDE 3 resource.
 //
-#include "../../src/Personal/Resources/Personal.zh-Hans.rc"
+#include "../../src/Personal/Resources/Personal.zh-Hans.rc"
+
 #include "../../src/Notepad4.ver"
 /////////////////////////////////////////////////////////////////////////////
 #endif    // not APSTUDIO_INVOKED
