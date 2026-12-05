@@ -516,6 +516,17 @@ static INT_PTR CALLBACK ThemeEditor_DialogProc(HWND dialog, UINT message, WPARAM
 			ThemeEditor_SetHex(dialog, *context, row);
 		}
 		return TRUE;
+	case IDC_THEME_RESET:
+		if (row >= 0 && StyleTheme_IsCustom(np2StyleTheme)) {
+			if (row < interfaceColorCount) {
+				context->Color(row) = context->originalChrome.*(chromeColorSettings[row].color);
+			} else {
+				context->Color(row) = context->originalEditor.colors[row - interfaceColorCount];
+			}
+			ThemeEditor_UpdatePreview(dialog, *context);
+			ThemeEditor_SetHex(dialog, *context, row);
+		}
+		return TRUE;
 	case IDC_THEME_HEX:
 		if (notify == EN_CHANGE && !context->updatingHex && row >= 0 && StyleTheme_IsCustom(np2StyleTheme)) {
 			WCHAR hex[8]{};
