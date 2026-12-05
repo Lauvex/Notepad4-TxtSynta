@@ -11,8 +11,37 @@ static void Personal_RebuildMenu(HWND hwnd) noexcept {
 	}
 }
 
-static void Personal_ApplyPendingMenuLayout(HWND hwnd) noexcept {
-	Personal_RebuildMenu(hwnd);
+static void Personal_ToggleTabs(HWND hwnd) noexcept {
+	if (!bPersonalTabs) {
+		bPersonalTabs = true;
+		Tabs_Initialize();
+	} else {
+		if (!pendingTabFiles.empty()) SendMessageW(hwnd, TabSessionDispatchMessage, 0, 0);
+		if (documentTabs.size() > 1) {
+			const LANGID language = uiLanguage == LANG_USER_DEFAULT ? GetUserDefaultUILanguage() : uiLanguage;
+			const bool chinese = PRIMARYLANGID(language) == LANG_CHINESE
+				&& !IsChineseTraditionalSubLang(SUBLANGID(language));
+			if (ShowCenteredMessageBox(hwnd, chinese
+				? L"关闭多标签页后会保留当前文档，并关闭其他标签页。是否继续？"
+				: L"Turning off tabs keeps the current document and closes the other tabs. Continue?",
+				WC_NOTEPAD4, MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDOK) return;
+		}
+		if (!Tabs_CanExit(true)) return;
+		Tabs_Disable();
+		bPersonalTabs = false;
+	}
+	PersonalSettings_SaveCurrent();
+}
+
+static void Personal_ApplyPendingMenuState(HWND hwnd) noexcept {
+	if (bPendingMenuLayout) {
+		bPendingMenuLayout = false;
+		Personal_RebuildMenu(hwnd);
+	}
+	if (bPendingTabsToggle) {
+		bPendingTabsToggle = false;
+		Personal_ToggleTabs(hwnd);
+	}
 }
 
 static bool Personal_HandleCommand(HWND hwnd, UINT command) noexcept {
@@ -31,24 +60,7 @@ static bool Personal_HandleCommand(HWND hwnd, UINT command) noexcept {
 			bPendingTabsToggle = true;
 			return true;
 		}
-		if (!bPersonalTabs) {
-			bPersonalTabs = true;
-			Tabs_Initialize();
-		} else {
-			if (!pendingTabFiles.empty()) SendMessageW(hwnd, TabSessionDispatchMessage, 0, 0);
-			if (documentTabs.size() > 1) {
-				const LANGID language = uiLanguage == LANG_USER_DEFAULT ? GetUserDefaultUILanguage() : uiLanguage;
-				const bool chinese = PRIMARYLANGID(language) == LANG_CHINESE && !IsChineseTraditionalSubLang(language);
-				if (ShowCenteredMessageBox(hwnd, chinese
-					? L"关闭多标签页后会保留当前文档，并关闭其他标签页。是否继续？"
-					: L"Turning off tabs keeps the current document and closes the other tabs. Continue?",
-					WC_NOTEPAD4, MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDOK) return true;
-			}
-			if (!Tabs_CanExit(true)) return true;
-			Tabs_Disable();
-			bPersonalTabs = false;
-		}
-		PersonalSettings_SaveCurrent();
+		Personal_ToggleTabs(hwnd);
 		return true;
 	case IDM_TAB_CLOSE:
 		if (tabsReady) Tabs_CloseCurrent();

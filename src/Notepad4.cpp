@@ -90,7 +90,7 @@ static void Chrome_DrawMenuBar() noexcept;
 static bool bPersonalMenuLayout;
 static bool bPendingMenuLayout;
 static bool bPendingTabsToggle;
-static void Personal_ApplyPendingMenuLayout(HWND hwnd) noexcept;
+static void Personal_ApplyPendingMenuState(HWND hwnd) noexcept;
 static bool bPersonalTabs;
 static bool bPersonalSearch;
 static bool backupSettingsOnExit;
@@ -151,7 +151,7 @@ static const TBBUTTON tbbMainWnd[] =
 WCHAR	szIniFile[MAX_PATH];
 WCHAR szExeRealPath[MAX_PATH];
 
-// Persist the in-memory personal settings through the Personal.ini schema.
+// Personal: persist the in-memory personal settings through the Personal.ini schema.
 static void PersonalSettings_SaveTabSession(PersonalSettingsValues &values) noexcept;
 static void PersonalSettings_SaveCurrent() noexcept {
 	PersonalSettingsValues values;
@@ -387,9 +387,9 @@ static void Tabs_RecordOpenNotices(const EditFileIOStatus &status) noexcept {
 	auto &notices = tabsReady ? tabWorkspace.Current().notices : startupTabNotices;
 	notices = {};
 	notices.encodingFallback = status.bUnicodeError;
-	// Mixed line endings are reported by the upstream warning dialog; keep the
-	// inline notice bar for encoding/change notices only.
-	notices.mixedLineEndings = false;
+	// Tab mode returns before the upstream modal warning, so keep the warning
+	// inline on the document's own tab instead of dropping it.
+	notices.mixedLineEndings = !status.bBinaryFile && status.bInconsistent && bWarnLineEndings;
 	notices.suggestedEnding = status.iEOLMode;
 	std::copy_n(status.linesCount, COUNTOF(notices.lineEndings), notices.lineEndings);
 	Tabs_RefreshNotice();
@@ -544,6 +544,7 @@ static inline void InvalidateStyleRedraw() noexcept {
 	SciCall_SetCaretLineVisibleAlways(true);
 }
 
+// Personal: first-run feature guide.
 static void ShowPersonalGuide(HWND hwnd) noexcept {
 	const LANGID language = uiLanguage == LANG_USER_DEFAULT ? GetUserDefaultUILanguage() : uiLanguage;
 	const bool chinese = PRIMARYLANGID(language) == LANG_CHINESE
@@ -980,6 +981,7 @@ static void HandleMatchText(MatchTextFlag flag, LPCWSTR lpszText, BOOL jumpTo) n
 // InitInstance()
 //
 //
+// Personal: restore the previous tab workspace before the window is created.
 static void RestoreStartupSession() {
 	if (!*startupSessionTabs) return;
 	const WCHAR *separator = wcschr(startupSessionTabs, L'|');
@@ -1747,6 +1749,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
 		if (umsg == WM_EXITMENULOOP) {
 			if (syncNativeMenuTheme) PostMessageW(hwnd, APPM_CHROME_REFRESH, 0, 0);
 			Chrome_DrawMenuBar();
+			// Menu commands that keep the dropdown open defer their effect until now.
+			Personal_ApplyPendingMenuState(hwnd);
 		}
 		return wParam;
 
@@ -2404,6 +2408,7 @@ void CreateBars(HWND hwnd, HINSTANCE hInstance) noexcept {
 	Chrome_ApplyTheme();
 }
 
+// Personal: owner-drawn menu/chrome integration, kept next to the upstream menu code.
 static BOOL CALLBACK RedrawOpenMenus(HWND popup, LPARAM) noexcept {
 	WCHAR name[16]{};
 	GetClassNameW(popup, name, COUNTOF(name));
@@ -3228,6 +3233,7 @@ static void ConvertLineEndings(int iNewEOLMode) noexcept {
 	UpdateStatusbar();
 }
 
+// Personal: act on the inline notice owned by the current tab.
 static void Tabs_ResolveNotice(std::uintptr_t documentId, LPARAM choice) {
 	if (!tabsReady || documentTabs.empty() || tabWorkspace.Current().id != documentId) return;
 	auto &notices = tabWorkspace.Current().notices;
@@ -4469,7 +4475,8 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 		{
 			Style_SavePendingThemeStyles();
 			const LANGID language = uiLanguage == LANG_USER_DEFAULT ? GetUserDefaultUILanguage() : uiLanguage;
-			const bool chinese = PRIMARYLANGID(language) == LANG_CHINESE && !IsChineseTraditionalSubLang(language);
+			const bool chinese = PRIMARYLANGID(language) == LANG_CHINESE
+				&& !IsChineseTraditionalSubLang(SUBLANGID(language));
 			const INT_PTR result = ThemeEditor_Show(hwnd, chinese, ApplyStyleTheme, Chrome_ApplyTheme,
 				[](LPCWSTR path) noexcept {
 					if (*szCurFile && PathEqual(szCurFile, path)) return true;
@@ -7015,7 +7022,9 @@ void ParseCommandLine() noexcept {
 			bool tabBatch = bPersonalTabs && flagMultiFileArg == TripleBoolean_True;
 			if (bPersonalTabs && flagMultiFileArg == TripleBoolean_NotSet && *lp2) {
 				std::wstring whole = lp3;
-				if (whole.front() == L'"' && whole.back() == L'"') whole = whole.substr(1, whole.size() - 2);
+				if (whole.size() >= 2 && whole.front() == L'"' && whole.back() == L'"') {
+					whole = whole.substr(1, whole.size() - 2);
+				}
 				const auto single = TabSession_ResolvePath(whole.c_str(), g_wchWorkingDirectory);
 				const auto first = TabSession_ResolvePath(lp1, g_wchWorkingDirectory);
 				tabBatch = !PathFileExistsW(single.c_str()) && (*lp3 == L'"' || PathFileExistsW(first.c_str()));
@@ -7656,6 +7665,7 @@ bool FileIO(bool fLoad, LPWSTR pszFile, FileSaveFlag flag, EditFileIOStatus &sta
 //
 //
 bool FileLoad(FileLoadFlag loadFlag, LPCWSTR lpszFile) {
+	// Personal: tab mode owns document creation, switching and deduplication.
 	if (tabsReady && !tabLoadInternal && !(loadFlag & FileLoadFlag_Reload)) {
 		return Tabs_OpenDocument(loadFlag, lpszFile);
 	}
