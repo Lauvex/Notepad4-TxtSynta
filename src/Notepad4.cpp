@@ -387,9 +387,9 @@ static void Tabs_RecordOpenNotices(const EditFileIOStatus &status) noexcept {
 	auto &notices = tabsReady ? tabWorkspace.Current().notices : startupTabNotices;
 	notices = {};
 	notices.encodingFallback = status.bUnicodeError;
-	// Tab mode returns before the upstream modal warning, so keep the warning
-	// inline on the document's own tab instead of dropping it.
-	notices.mixedLineEndings = !status.bBinaryFile && status.bInconsistent && bWarnLineEndings;
+	// Mixed line endings keep the upstream modal warning; only encoding and
+	// file-change notices stay inline on the tab.
+	notices.mixedLineEndings = false;
 	notices.suggestedEnding = status.iEOLMode;
 	std::copy_n(status.linesCount, COUNTOF(notices.lineEndings), notices.lineEndings);
 	Tabs_RefreshNotice();
@@ -7921,6 +7921,15 @@ bool FileLoad(FileLoadFlag loadFlag, LPCWSTR lpszFile) {
 			Tabs_RecordOpenNotices(status);
 			if (status.bBinaryFile) {
 				ShowNotificationMessage(SC_NOTIFICATIONPOSITION_BOTTOMRIGHT, IDS_BINARY_FILE_OPENED);
+				return fSuccess;
+			}
+			// Keep the upstream mixed-line-ending warning behavior in tab mode.
+			if (status.bInconsistent && bWarnLineEndings) {
+				bUnknownFile = bUnknownFile && (iCurrentEncoding == CPI_DEFAULT);
+				status.bLineEndingsDefaultNo = bUnknownFile || pLexCurrent->iLexer == SCLEX_DIFF;
+				status.bInconsistent = false;
+				WarnLineEndingDlg(hwndMain, &status);
+				if (status.bInconsistent) ConvertLineEndings(status.iEOLMode);
 			}
 			return fSuccess;
 		}
