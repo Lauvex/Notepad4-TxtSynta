@@ -51,7 +51,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-upstream-drift
 以官方基线 `46405bb8` 为参照，发布前用上面的脚本记录：
 
 - `src/Notepad4.cpp` 是主要剩余偏离（当前约 +1028/−39）；长期目标收敛到 600 行以内，新增个人逻辑优先放 `src/Personal/`。
-- 次要结构例外：`src/Styles.cpp` 仍含个人主题默认样式，`src/Dialogs.cpp` 仍含个人快捷键/帮助窗口；后续按模块迁入 `src/Personal/`。
+- 次要结构例外：`src/Styles.cpp` 的个人主题样式加载已通过 `src/Personal/Theme/ThemeStyles.inl` 隔离，`src/Dialogs.cpp` 仍含个人快捷键/帮助窗口；`locale/Locale.sln` 有意只保留简体中文项目，恢复上游多语言时再同步。
 - 其他共享文件只允许钩子级改动；`resource.h` 当前只剩一行 include，`Notepad4.rc` 只剩个人菜单/快捷键钩子。
 - 新增/删除官方文件必须记录在接入清单中。
 
@@ -69,4 +69,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-upstream-drift
 
 | 日期 | 官方基线 | 个人默认分支 | 备注 |
 | --- | --- | --- | --- |
-| 2026-12-05 | `v26.10r6392`（`46405bb8`） | `personal/rebuild-v26.10r6392` | 当前基线；标签 UI/会话、个人资源、`Personal.ini` schema、设置窗口与默认配置产出已落地；`Notepad4.cpp` 仍有约 1028 行集成偏离；个人主题默认样式仍在 `Styles.cpp` |
+| 2026-12-05 | `v26.10r6392`（`46405bb8`） | `personal/rebuild-v26.10r6392` | 当前基线；标签 UI/会话、个人资源、`Personal.ini` schema、设置窗口与默认配置产出已落地；`Notepad4.cpp` 仍有约 1028 行集成偏离；个人主题默认样式已迁入 `Personal/Theme/ThemeStyles.inl` |

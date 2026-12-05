@@ -7,7 +7,7 @@ contain small integration hooks marked with `// Personal:`.
 | --- | --- |
 | `Tabs/` | Tab workspace, strip layout/painting, owner-drawn UI, tooltip/notice bar, tab session controller, inter-process open routing. |
 | `Settings/` | Menu layout, all-settings window, Personal.ini schema, window size memory, reset logic. |
-| `Theme/` | Theme presets, palette loading, theme editor, import/export, dialog chrome. |
+| `Theme/` | Theme presets, palette loading, theme editor, import/export, dialog chrome; `ThemeStyles.inl` holds personal default-style/inheritance logic included by `Styles.cpp`. |
 | `Search/` | Global search window, result collection, options and persistence. |
 | `Storage/` | Local/WebDAV backup, restore archive, credentials, config manager. |
 | `Syntax/` | Legacy syntax override/binding compatibility. |
