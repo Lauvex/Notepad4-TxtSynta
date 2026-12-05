@@ -2,6 +2,12 @@
 // Included by Notepad4.cpp at the tab integration point so it can reuse the
 // editor's file state and helpers without a large callback surface.
 
+struct ClosedTab {
+	std::wstring path;
+	bool pinned = false;
+};
+static std::vector<ClosedTab> closedTabs;
+
 static void Tabs_FlashPin(size_t index) noexcept {
 	if (!hwndTabBar || index >= documentTabs.size()) return;
 	tabPinFlashIndex = static_cast<int>(index);
@@ -372,6 +378,9 @@ static bool Tabs_CloseAt(size_t closing) {
 		return false;
 	}
 	const size_t previous = activeTabIndex;
+	WCHAR closingPath[MAX_PATH]{};
+	lstrcpynW(closingPath, closing == activeTabIndex ? szCurFile : documentTabs[closing].path, COUNTOF(closingPath));
+	const bool closingPinned = documentTabs[closing].pinned;
 	if (closing == previous || documentTabs[closing].modified) {
 		if (closing != previous) Tabs_SwitchTo(closing);
 		if (!FileSave(FileSaveFlag_Ask)) {
@@ -402,6 +411,25 @@ static bool Tabs_CloseAt(size_t closing) {
 		if (closing < activeTabIndex) --activeTabIndex;
 		TabCtrl_SetCurSel(hwndTabBar, static_cast<int>(activeTabIndex));
 		TabBar_UpdateLayout(hwndTabBar);
+	}
+	if (*closingPath) {
+		closedTabs.push_back({closingPath, closingPinned});
+		if (closedTabs.size() > 20) closedTabs.erase(closedTabs.begin());
+	}
+	return true;
+}
+
+static bool Tabs_ReopenClosed() {
+	if (!tabsReady || closedTabs.empty()) return false;
+	const ClosedTab closed = closedTabs.back();
+	closedTabs.pop_back();
+	if (!Tabs_OpenDocument(FileLoadFlag_Default, closed.path.c_str())) {
+		closedTabs.push_back(closed);
+		return false;
+	}
+	if (closed.pinned && activeTabIndex < documentTabs.size()) {
+		documentTabs[activeTabIndex].pinned = true;
+		InvalidateRect(hwndTabBar, nullptr, FALSE);
 	}
 	return true;
 }

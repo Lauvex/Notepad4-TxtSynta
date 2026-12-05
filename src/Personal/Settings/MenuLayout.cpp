@@ -313,7 +313,9 @@ HMENU MenuLayout_Create(HINSTANCE resourceInstance, bool custom) noexcept {
 	AddLayoutSwitch(GetSubMenu(menu, 5), custom, chinese);
 	HMENU file = GetSubMenu(menu, 0);
 	if (file) {
-		InsertMenuW(file, 2, MF_BYPOSITION | MF_STRING, IDM_TAB_CLOSE,
+		InsertMenuW(file, 2, MF_BYPOSITION | MF_STRING, IDM_TAB_REOPEN,
+			chinese ? L"重新打开已关闭标签\tCtrl+Shift+T" : L"Reopen Closed Tab\tCtrl+Shift+T");
+		InsertMenuW(file, 3, MF_BYPOSITION | MF_STRING, IDM_TAB_CLOSE,
 			chinese ? L"关闭标签页\tCtrl+Shift+F4" : L"Close Tab\tCtrl+Shift+F4");
 	}
 	HMENU help = GetSubMenu(menu, 7);

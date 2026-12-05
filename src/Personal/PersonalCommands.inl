@@ -37,6 +37,9 @@ static bool Personal_HandleCommand(HWND hwnd, UINT command) noexcept {
 	case IDM_TAB_CLOSE:
 		if (tabsReady) Tabs_CloseCurrent();
 		return true;
+	case IDM_TAB_REOPEN:
+		if (tabsReady) Tabs_ReopenClosed();
+		return true;
 	case IDM_TAB_PREV:
 	case IDM_TAB_NEXT:
 		if (tabsReady && documentTabs.size() > 1) {

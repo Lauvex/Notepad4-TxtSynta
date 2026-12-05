@@ -110,6 +110,15 @@ static LRESULT CALLBACK TabSubclassProc(HWND hwnd, UINT message, WPARAM wParam, 
 		return PtInRect(&client, point) ? HTCLIENT : HTTRANSPARENT;
 	}
 	if (message >= WM_USER) return DefSubclassProc(hwnd, message, wParam, lParam);
+	if (message == WM_MBUTTONUP && g_host.workspace) {
+		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		const auto layout = TabBar_GetLayout(hwnd);
+		const int index = layout.HitTab(point);
+		if (index >= 0 && static_cast<size_t>(index) < g_host.workspace->documents.size()) {
+			g_host.closeAt(static_cast<size_t>(index));
+		}
+		return 0;
+	}
 	if (message == WM_RBUTTONUP && g_host.workspace) {
 		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
 		const auto layout = TabBar_GetLayout(hwnd);

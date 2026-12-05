@@ -3033,6 +3033,7 @@ void MsgInitMenu(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
 	CheckCmd(hmenu, IDM_PERSONAL_MENU_LAYOUT, bPersonalMenuLayout);
 	CheckCmd(hmenu, IDM_PERSONAL_TABS, bPersonalTabs);
 	EnableCmd(hmenu, IDM_TAB_CLOSE, tabsReady);
+	EnableCmd(hmenu, IDM_TAB_REOPEN, tabsReady);
 	CheckCmd(hmenu, IDM_PERSONAL_SEARCH, bPersonalSearch);
 	EnableCmd(hmenu, IDM_GLOBAL_SEARCH, bPersonalSearch);
 	CheckCmd(hmenu, IDM_CLOSE_BACKUP, backupSettingsOnExit);
