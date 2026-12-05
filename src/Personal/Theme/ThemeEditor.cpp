@@ -460,20 +460,25 @@ static INT_PTR CALLBACK ThemeEditor_DialogProc(HWND dialog, UINT message, WPARAM
 			return TRUE;
 		}
 		if (item.CtlID == IDC_THEME_COLORS && item.itemID < themeColorCount) {
+			const auto colors = PersonalTheme_DialogColors();
+			const bool dark = PersonalTheme_IsDark();
 			const bool selected = (item.itemState & ODS_SELECTED) != 0;
-			ThemeEditor_Fill(item.hDC, item.rcItem, GetSysColor(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+			const COLORREF selection = dark ? RGB(65, 65, 65) : GetSysColor(COLOR_HIGHLIGHT);
+			const COLORREF textColor = selected && !dark ? GetSysColor(COLOR_HIGHLIGHTTEXT) : colors.text;
+			ThemeEditor_Fill(item.hDC, item.rcItem, selected ? selection : colors.field);
 			RECT swatch = item.rcItem;
 			swatch.left += 5;
 			swatch.right = swatch.left + (swatch.bottom - swatch.top);
 			InflateRect(&swatch, -2, -3);
 			ThemeEditor_Fill(item.hDC, swatch, context->Color(item.itemID));
-			FrameRect(item.hDC, &swatch, GetSysColorBrush(COLOR_3DSHADOW));
+			SetDCBrushColor(item.hDC, colors.border);
+			FrameRect(item.hDC, &swatch, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
 			WCHAR label[128]{};
 			SendMessageW(item.hwndItem, LB_GETTEXT, item.itemID, reinterpret_cast<LPARAM>(label));
 			RECT text = item.rcItem;
 			text.left = swatch.right + 7;
 			SetBkMode(item.hDC, TRANSPARENT);
-			SetTextColor(item.hDC, GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
+			SetTextColor(item.hDC, textColor);
 			DrawTextW(item.hDC, label, -1, &text, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
 			if (item.itemState & ODS_FOCUS) DrawFocusRect(item.hDC, &item.rcItem);
 			return TRUE;

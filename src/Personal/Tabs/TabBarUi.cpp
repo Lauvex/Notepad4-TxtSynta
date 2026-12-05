@@ -31,6 +31,7 @@ extern int tabButtonHoverIndex;
 extern int tabButtonHoverKind;
 extern int tabPinFlashIndex;
 extern int tabPinFlashStep;
+extern LANGID uiLanguage;
 void Tabs_SetLabel(size_t index, LPCWSTR path, bool modified) noexcept;
 void Tabs_ShowOverflow(HWND hwnd, const RECT &button) noexcept;
 void Tabs_ActionTip(int index = -1, int action = 0, POINT point = {});
@@ -39,10 +40,11 @@ namespace {
 constexpr UINT_PTR ID_TAB_PIN_FLASH = 0x7F21;
 TabBarUiHost g_host{};
 HWND g_tabBar;
+bool g_resetDragState;
 }
 
 void TabBarUi_DrawItem(const DRAWITEMSTRUCT *item) noexcept {
-	if (!item || item->itemID >= g_host.workspace->documents.size()) return;
+	if (!item || !g_host.workspace || item->itemID >= g_host.workspace->documents.size()) return;
 	const int index = static_cast<int>(item->itemID);
 	const bool flashPin = tabPinFlashIndex == index && !(tabPinFlashStep & 1);
 	const int hoveredButton = tabButtonHoverIndex == index ? tabButtonHoverKind : 0;
@@ -58,8 +60,8 @@ static LRESULT CALLBACK TooltipProc(HWND hwnd, UINT message, WPARAM wParam, LPAR
 }
 
 bool ChineseUI() noexcept {
-	const LANGID language = GetUserDefaultUILanguage();
-	return PRIMARYLANGID(language) == LANG_CHINESE;
+	const LANGID language = uiLanguage == LANG_USER_DEFAULT ? GetUserDefaultUILanguage() : uiLanguage;
+	return PRIMARYLANGID(language) == LANG_CHINESE && !IsChineseTraditionalSubLang(SUBLANGID(language));
 }
 
 void CopyTabPath(HWND owner, const std::wstring &path) noexcept {
@@ -71,10 +73,9 @@ void CopyTabPath(HWND owner, const std::wstring &path) noexcept {
 		if (void *data = GlobalLock(memory)) {
 			memcpy(data, path.c_str(), bytes);
 			GlobalUnlock(memory);
-			SetClipboardData(CF_UNICODETEXT, memory);
-		} else {
-			GlobalFree(memory);
+			if (SetClipboardData(CF_UNICODETEXT, memory)) memory = nullptr;
 		}
+		if (memory) GlobalFree(memory);
 	}
 	CloseClipboard();
 }
@@ -99,6 +100,18 @@ static LRESULT CALLBACK TabSubclassProc(HWND hwnd, UINT message, WPARAM wParam, 
 	static bool animate = false;
 	static int wheelDelta = 0;
 	static bool overflowHover = false;
+	if (g_resetDragState) {
+		g_resetDragState = false;
+		dragSource = dragTarget = -1;
+		dragOffset = 0;
+		offsets.clear();
+		animate = false;
+		wheelDelta = 0;
+		overflowHover = false;
+	}
+	if (!g_host.workspace && message != WM_NCDESTROY) {
+		return DefSubclassProc(hwnd, message, wParam, lParam);
+	}
 	if (message == WM_NCHITTEST) {
 		// The native tab control only claims the area of its own auto-sized items
 		// and reports HTTRANSPARENT beyond them. The strip is fully owner-drawn and
@@ -425,6 +438,7 @@ void TabBarUi_Attach(HWND tabBar, HWND tooltip, const TabBarUiHost &host) noexce
 void TabBarUi_Detach(HWND tabBar, HWND tooltip) noexcept {
 	if (tabBar) RemoveWindowSubclass(tabBar, TabSubclassProc, 0);
 	if (tooltip) RemoveWindowSubclass(tooltip, TooltipProc, 0);
+	g_resetDragState = true;
 	g_tabBar = nullptr;
 	g_host = {};
 }
