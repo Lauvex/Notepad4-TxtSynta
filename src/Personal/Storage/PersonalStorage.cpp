@@ -131,6 +131,22 @@ void ApplyWebDAVDialogTheme(HWND dialog) noexcept {
 void ReadWebDAVFields(HWND dialog, WebDAVSettings &proposed) noexcept {
 	GetDlgItemTextW(dialog, IDC_WEBDAV_URL, proposed.url, static_cast<int>(std::size(proposed.url)));
 	GetDlgItemTextW(dialog, IDC_WEBDAV_USER, proposed.user, static_cast<int>(std::size(proposed.user)));
+	GetDlgItemTextW(dialog, IDC_WEBDAV_PROXY, proposed.proxy, static_cast<int>(std::size(proposed.proxy)));
+}
+
+HINTERNET OpenWebDAVSession(const WebDAVSettings &settings) noexcept {
+	HINTERNET session = OpenWebDAVSession(settings);
+	if (!session) return nullptr;
+	if (*settings.proxy) {
+		WINHTTP_PROXY_INFO info{};
+		info.dwAccessType = WINHTTP_ACCESS_TYPE_NAMED_PROXY;
+		info.lpszProxy = const_cast<LPWSTR>(settings.proxy);
+		if (!WinHttpSetOption(session, WINHTTP_OPTION_PROXY, &info, sizeof(info))) {
+			WinHttpCloseHandle(session);
+			return nullptr;
+		}
+	}
+	return session;
 }
 
 bool HasSavedPassword(const WebDAVSettings &settings) {
@@ -202,6 +218,7 @@ INT_PTR CALLBACK WebDAVDialogProc(HWND dialog, UINT message, WPARAM wParam, LPAR
 		const auto *settings = reinterpret_cast<const WebDAVSettings *>(lParam);
 		SetDlgItemTextW(dialog, IDC_WEBDAV_URL, settings->url);
 		SetDlgItemTextW(dialog, IDC_WEBDAV_USER, settings->user);
+		SetDlgItemTextW(dialog, IDC_WEBDAV_PROXY, settings->proxy);
 		SetWindowSubclass(GetDlgItem(dialog, IDC_WEBDAV_URL), WebDAVEditSubclass, 1, 0);
 		SetWindowSubclass(GetDlgItem(dialog, IDC_WEBDAV_PASSWORD), WebDAVEditSubclass, 2, 0);
 		UpdateWebDAVCredentialStatus(dialog);
@@ -372,8 +389,7 @@ bool TransferWebDAVRaw(const WebDAVSettings &settings, LPCWSTR rootUrl, LPCWSTR 
 	std::wstring resource = *object ? object : L"/";
 	if (resource.back() != L'/') resource += L'/';
 	if (!listing && !collection) resource += EscapePathPart(remoteKey);
-	HINTERNET session = WinHttpOpen(L"Notepad4-TxtSyntax/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-		WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+	HINTERNET session = OpenWebDAVSession(settings);
 	if (!session) return false;
 	WinHttpSetTimeouts(session, 10000, 10000, 20000, 20000);
 	HINTERNET connection = WinHttpConnect(session, host, parts.nPort, 0);
@@ -579,8 +595,7 @@ void ProbeWebDAV(const WebDAVSettings &settings, DWORD &statusCode, LPCWSTR pass
 		|| (parts.nScheme != INTERNET_SCHEME_HTTPS && (parts.nScheme != INTERNET_SCHEME_HTTP || *settings.user))) return;
 	std::wstring resource = *object ? object : L"/";
 	if (resource.back() != L'/') resource += L'/';
-	HINTERNET session = WinHttpOpen(L"Notepad4-TxtSyntax/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-		WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+	HINTERNET session = OpenWebDAVSession(settings);
 	if (!session) return;
 	WinHttpSetTimeouts(session, 10000, 10000, 20000, 20000);
 	HINTERNET connection = WinHttpConnect(session, host, parts.nPort, 0);

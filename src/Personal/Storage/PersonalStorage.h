@@ -16,6 +16,7 @@ void PersonalStorage_ApplyPendingImport() noexcept;
 struct WebDAVSettings {
 	WCHAR url[1024]{};
 	WCHAR user[128]{};
+	WCHAR proxy[512]{};
 };
 
 bool PersonalStorage_ConfigureWebDAV(HINSTANCE instance, HWND parent, WebDAVSettings &settings) noexcept;

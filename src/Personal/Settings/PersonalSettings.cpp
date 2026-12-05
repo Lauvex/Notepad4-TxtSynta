@@ -35,6 +35,8 @@ constexpr Entry entries[] = {
 		offsetof(PersonalSettingsValues, webdav) + offsetof(WebDAVSettings, url), false, L"", 1024},
 	{L"WebDAVUser", Kind::String,
 		offsetof(PersonalSettingsValues, webdav) + offsetof(WebDAVSettings, user), false, L"", 128},
+	{L"WebDAVProxy", Kind::String,
+		offsetof(PersonalSettingsValues, webdav) + offsetof(WebDAVSettings, proxy), false, L"", 512},
 	{L"PersonalGuideVersion", Kind::Int, offsetof(PersonalSettingsValues, guideVersion), false, nullptr, 0, 0},
 	{L"GlobalSearchMatchCase", Kind::Bool, offsetof(PersonalSettingsValues, searchMatchCase), false, nullptr, 0},
 	{L"GlobalSearchWholeWord", Kind::Bool, offsetof(PersonalSettingsValues, searchWholeWord), false, nullptr, 0},
