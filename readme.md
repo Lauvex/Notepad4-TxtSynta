@@ -25,7 +25,7 @@
 - **快捷键汇总**。从 **帮助 → 快捷键汇总** 按键位、操作名称或菜单路径搜索，也可按窗口或使用场景筛选。
 - **状态栏编码入口**。单击状态栏的编码名称，为当前文档选择编码。
 - **设置备份与恢复**。从 **设置 → 备份与恢复** 管理本地和 WebDAV 历史，按版本和范围恢复设置。备份窗口只管理版本，不提供差异预览。
-- **matepath 集成**。标签页右键 **打开所在文件夹**、编辑器中的文件夹跳转和 **文件 → 浏览** 默认使用 matepath；关闭 **设置 → 使用 matepath 打开文件夹** 后才回退到资源管理器。
+- **文件夹打开**。标签页右键 **打开所在文件夹** 使用资源管理器；编辑器中的文件夹跳转和 **文件 → 浏览** 默认使用 matepath，关闭 **设置 → 使用 matepath 打开文件夹** 后才回退到资源管理器。
 - **个人版帮助**。从 **帮助 → 个人版功能与设置** 打开独立说明窗口，按功能、快捷键、matepath 和数据目录分段显示，支持滚动和复制。
 - **个人版项目主页**。从 **帮助 → 个人版项目主页** 打开个人版仓库。
 
@@ -143,7 +143,7 @@ Documents\Notepad4-TxtSyntax\
 | --- | --- |
 | **TXT Syntax** | [LexTxtSyntax.cxx](scintilla/lexers/LexTxtSyntax.cxx) 实现词法规则，[stlTxtSyntax.cpp](src/EditLexers/stlTxtSyntax.cpp) 注册扩展名、关键字和样式。 |
 | **菜单与主题** | [MenuLayout.cpp](src/Personal/Settings/MenuLayout.cpp) 组织菜单，[PersonalThemes.cpp](src/Personal/Theme/PersonalThemes.cpp) 管理预设与窗口配色，[ThemeEditor.cpp](src/Personal/Theme/ThemeEditor.cpp) 实现管理窗口，[Styles.cpp](src/Styles.cpp) 应用编辑区及语法样式。 |
-| **多标签页** | [TabStrip.cpp](src/Personal/Tabs/TabStrip.cpp) 负责标签栏布局与绘制，[TabOpenRouter.cpp](src/Personal/Tabs/TabOpenRouter.cpp) 负责进程间文件转交，[TabBarUi.cpp](src/Personal/Tabs/TabBarUi.cpp) 负责标签交互和 matepath 文件夹跳转。 |
+| **多标签页** | [TabStrip.cpp](src/Personal/Tabs/TabStrip.cpp) 负责标签栏布局与绘制，[TabOpenRouter.cpp](src/Personal/Tabs/TabOpenRouter.cpp) 负责进程间文件转交，[TabBarUi.cpp](src/Personal/Tabs/TabBarUi.cpp) 负责标签交互和资源管理器文件夹跳转。 |
 | **搜索与设置** | [GlobalSearch.cpp](src/Personal/Search/GlobalSearch.cpp) 负责全局搜索，[SettingsDialog.cpp](src/Personal/Settings/SettingsDialog.cpp) 管理全部设置的分类、表单和重置，[PersonalGuide.cpp](src/Personal/Settings/PersonalGuide.cpp) 提供独立帮助窗口。 |
 | **帮助与提示** | [Dialogs.cpp](src/Dialogs.cpp) 负责快捷键汇总和主页链接，[PersonalGuide.cpp](src/Personal/Settings/PersonalGuide.cpp) 负责个人版说明，[DarkMode.cpp](src/DarkMode.cpp) 与 [Helpers.cpp](src/Helpers.cpp) 让确认框和状态提示相对触发窗口居中。 |
 | **备份与配置** | [PersonalStorage.cpp](src/Personal/Storage/PersonalStorage.cpp) 管理本地与 WebDAV 版本、恢复归档和凭据，[matepath.cpp](matepath/src/matepath.cpp) 接入统一配置目录。 |

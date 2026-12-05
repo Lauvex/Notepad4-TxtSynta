@@ -32,7 +32,6 @@ extern int tabButtonHoverKind;
 extern int tabPinFlashIndex;
 extern int tabPinFlashStep;
 extern LANGID uiLanguage;
-extern bool bOpenFolderWithMatepath;
 void Tabs_SetLabel(size_t index, LPCWSTR path, bool modified) noexcept;
 void Tabs_ShowOverflow(HWND hwnd, const RECT &button) noexcept;
 void Tabs_ActionTip(int index = -1, int action = 0, POINT point = {});
@@ -83,12 +82,9 @@ void CopyTabPath(HWND owner, const std::wstring &path) noexcept {
 
 void OpenTabFolder(HWND owner, const std::wstring &path) noexcept {
 	if (path.empty()) return;
-	// Personal: honor the upstream matepath preference instead of always
-	// launching Windows Explorer for the tab's containing folder.
-	if (bOpenFolderWithMatepath) {
-		TryBrowseFile(owner, path.c_str(), false);
-		return;
-	}
+	// The tab context menu opens the containing folder in Explorer. matepath
+	// remains available for the explicit File > Browse action and the
+	// upstream folder-open preference.
 	WCHAR folder[MAX_PATH]{};
 	lstrcpynW(folder, path.c_str(), COUNTOF(folder));
 	if (PathRemoveFileSpecW(folder)) ShellExecuteW(owner, L"open", folder, nullptr, nullptr, SW_SHOWNORMAL);

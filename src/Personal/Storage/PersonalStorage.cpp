@@ -1304,9 +1304,9 @@ bool PickBackupFile(HWND dialog, LPWSTR path, bool exporting) {
 		L"Notepad4 设置 (*.n4cfg)\0*.n4cfg\0\0");
 	picker.lpstrDefExt = L"n4cfg";
 	picker.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | (exporting ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
-	DialogHook_Start(DialogRefData_CenterParent);
+	// Keep the system Explorer file dialog on the user's system theme. The
+	// dark dialog hook is for personal Win32 dialogs, not the shell picker.
 	const BOOL result = exporting ? GetSaveFileNameW(&picker) : GetOpenFileNameW(&picker);
-	DialogHook_Stop();
 	return result != FALSE;
 }
 

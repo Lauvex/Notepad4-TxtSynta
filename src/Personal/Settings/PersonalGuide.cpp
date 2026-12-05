@@ -59,7 +59,7 @@ GuideText BuildGuide(bool chinese) {
 		AddLine(guide, L"• 方向键选择结果，Enter 执行，Esc 关闭。");
 		AddLine(guide, L"");
 		AddLine(guide, L"文件、备份与 matepath", true);
-		AddLine(guide, L"• 标签页右键“打开所在文件夹”遵循“设置 → 使用 matepath 打开文件夹”。");
+		AddLine(guide, L"• 标签页右键“打开所在文件夹”使用资源管理器；文件 → 浏览和编辑器文件夹跳转默认使用 matepath。");
 		AddLine(guide, L"• 备份与恢复支持本地归档和 WebDAV，可勾选要恢复的范围。");
 		AddLine(guide, L"• 备份窗口只管理版本，不提供差异预览。");
 		AddLine(guide, L"");
@@ -97,7 +97,7 @@ GuideText BuildGuide(bool chinese) {
 		AddLine(guide, L"• Use the arrow keys to select, Enter to run, and Esc to close.");
 		AddLine(guide, L"");
 		AddLine(guide, L"Files, backup and matepath", true);
-		AddLine(guide, L"• The tab context menu's Open Containing Folder honors Settings > Open Folder with matepath.");
+		AddLine(guide, L"• The tab context menu opens the containing folder in Explorer; File > Browse and editor folder jumps use matepath by default.");
 		AddLine(guide, L"• Backup and Restore supports local archives and WebDAV with selectable restore ranges.");
 		AddLine(guide, L"• The backup window manages versions only; it has no diff preview.");
 		AddLine(guide, L"");
