@@ -383,8 +383,36 @@ static void Settings_EnsureVisible(HWND form, HWND child) {
 	if (delta) Settings_ScrollTo(form, GetScrollPos(form, SB_VERT) + delta);
 }
 
+static void Settings_Refresh(HWND dialog);
+static void Settings_Invoke(HWND dialog, UINT command) noexcept;
+
 static LRESULT CALLBACK Settings_FormProc(HWND form, UINT message, WPARAM wParam, LPARAM lParam,
 	UINT_PTR, DWORD_PTR) {
+	if (message == WM_CONTEXTMENU) {
+		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		if (point.x == -1 && point.y == -1) GetCursorPos(&point);
+		POINT client = point;
+		ScreenToClient(form, &client);
+		const HWND control = ChildWindowFromPointEx(form, client, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT);
+		if (!control || control == form) return 0;
+		const UINT command = static_cast<UINT>(GetDlgCtrlID(control));
+		const ToggleDefault *defaultValue = ToggleFor(command);
+		if (!defaultValue) return 0;
+		HMENU menu = CreatePopupMenu();
+		if (!menu) return 0;
+		AppendMenuW(menu, MF_STRING, 1, Settings_IsChinese() ? L"恢复默认" : L"Reset to default");
+		const UINT selected = TrackPopupMenu(menu,
+			TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, point.x, point.y, 0, form, nullptr);
+		DestroyMenu(menu);
+		if (selected == 1) {
+			const UINT state = GetMenuState(*settingsMainMenu, command, MF_BYCOMMAND);
+			if (state != UINT(-1) && defaultValue->checked != ((state & MF_CHECKED) != 0)) {
+				Settings_Invoke(GetParent(form), command);
+				Settings_Refresh(GetParent(form));
+			}
+		}
+		return 0;
+	}
 	if (message == WM_COMMAND) return SendMessageW(GetParent(form), message, wParam, lParam);
 	if (message == WM_MEASUREITEM && wParam == SettingsCombo) {
 		reinterpret_cast<MEASUREITEMSTRUCT *>(lParam)->itemHeight = MulDiv(21, GetWindowDPI(form), USER_DEFAULT_SCREEN_DPI);
