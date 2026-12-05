@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <commdlg.h>
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <algorithm>
@@ -270,6 +271,83 @@ static void ThemeEditor_DeleteSlot(HWND dialog, ThemeEditorContext &context) noe
 	ThemeEditor_LoadSelection(dialog, context);
 }
 
+static bool PickThemeFile(HWND owner, bool save, WCHAR *path, DWORD capacity) noexcept {
+	OPENFILENAMEW picker{sizeof(picker)};
+	picker.hwndOwner = owner;
+	picker.lpstrFilter = L"Theme INI (*.ini)\0*.ini\0All files (*.*)\0*.*\0";
+	picker.lpstrFile = path;
+	picker.nMaxFile = capacity;
+	picker.lpstrDefExt = L"ini";
+	picker.Flags = OFN_HIDEREADONLY | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+	return (save ? GetSaveFileNameW(&picker) : GetOpenFileNameW(&picker)) != FALSE;
+}
+
+static void ThemeEditor_ImportTheme(HWND dialog, ThemeEditorContext &context) noexcept {
+	WCHAR source[MAX_PATH]{};
+	if (!PickThemeFile(dialog, false, source, COUNTOF(source))) return;
+	HMENU menu = CreatePopupMenu();
+	if (!menu) return;
+	for (int slot = StyleTheme_Custom1; slot <= StyleTheme_Custom3; ++slot) {
+		WCHAR label[96]{};
+		if (ThemePreset_Exists(slot)) ThemePreset_GetName(slot, context.chinese, label, COUNTOF(label));
+		else wsprintf(label, context.chinese ? L"自定义 %d（空）" : L"Custom %d (empty)", slot - StyleTheme_Custom1 + 1);
+		AppendMenuW(menu, MF_STRING, slot, label);
+	}
+	RECT button{};
+	GetWindowRect(GetDlgItem(dialog, IDC_THEME_IMPORT), &button);
+	const int slot = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, button.left, button.bottom, 0, dialog, nullptr);
+	DestroyMenu(menu);
+	if (!StyleTheme_IsCustom(slot)) return;
+	const LPCWSTR target = ThemePreset_GetPath(slot, false);
+	if (!*target) return;
+	if (context.isFileOpen(target)) {
+		ShowCenteredMessageBox(dialog, context.chinese ? L"请先关闭此自定义主题的 INI 文件。" : L"Close this custom theme's INI file first.",
+			context.chinese ? L"管理主题" : L"Manage Themes", MB_OK | MB_ICONINFORMATION);
+		return;
+	}
+	if (ThemePreset_Exists(slot) && ShowCenteredMessageBox(dialog,
+		context.chinese ? L"用导入的主题覆盖这个自定义主题？" : L"Replace this custom theme with the imported file?",
+		context.chinese ? L"管理主题" : L"Manage Themes", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) return;
+	WCHAR directory[MAX_PATH]{};
+	lstrcpynW(directory, target, COUNTOF(directory));
+	if (PathRemoveFileSpecW(directory)) CreateDirectoryW(directory, nullptr);
+	if (!CopyFileW(source, target, FALSE)) {
+		ThemeEditor_ShowWriteError(dialog, context);
+		return;
+	}
+	WCHAR base[32]{};
+	GetPrivateProfileStringW(L"Theme Preset", L"Base", L"", base, COUNTOF(base), target);
+	if (!*base) {
+		WCHAR value[16]{};
+		wsprintf(value, L"%d", ThemePreset_GetBase(np2StyleTheme));
+		WritePrivateProfileStringW(L"Theme Preset", L"Base", value, target);
+	}
+	WritePrivateProfileStringW(nullptr, nullptr, nullptr, target);
+	ThemePreset_RefreshSlots();
+	Chrome_PreviewPalette(nullptr);
+	context.switchTheme(context.owner, slot);
+	ThemeEditor_RefreshChoices(dialog, context);
+	ThemeEditor_LoadSelection(dialog, context);
+}
+
+static void ThemeEditor_ExportTheme(HWND dialog, ThemeEditorContext &context) noexcept {
+	const int theme = np2StyleTheme;
+	const LPCWSTR source = ThemePreset_GetPath(theme, !StyleTheme_IsCustom(theme));
+	if (!source || !*source || !PathFileExistsW(source)) {
+		ShowCenteredMessageBox(dialog, context.chinese ? L"找不到当前主题的 INI 文件。" : L"Could not locate the current theme INI file.",
+			context.chinese ? L"管理主题" : L"Manage Themes", MB_OK | MB_ICONERROR);
+		return;
+	}
+	WCHAR target[MAX_PATH]{};
+	lstrcpynW(target, source, COUNTOF(target));
+	if (!PickThemeFile(dialog, true, target, COUNTOF(target))) return;
+	if (lstrcmpiW(source, target) == 0) return;
+	if (!CopyFileW(source, target, FALSE)) {
+		ShowCenteredMessageBox(dialog, context.chinese ? L"导出主题失败。" : L"Could not export the theme.",
+			context.chinese ? L"管理主题" : L"Manage Themes", MB_OK | MB_ICONERROR);
+	}
+}
+
 static void ThemeEditor_Fill(HDC dc, const RECT &rect, COLORREF color) noexcept {
 	SetDCBrushColor(dc, color);
 	FillRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
@@ -454,6 +532,12 @@ static INT_PTR CALLBACK ThemeEditor_DialogProc(HWND dialog, UINT message, WPARAM
 		return TRUE;
 	case IDCANCEL:
 		EndDialog(dialog, IDCANCEL);
+		return TRUE;
+	case IDC_THEME_IMPORT:
+		ThemeEditor_ImportTheme(dialog, *context);
+		return TRUE;
+	case IDC_THEME_EXPORT:
+		ThemeEditor_ExportTheme(dialog, *context);
 		return TRUE;
 	case IDC_THEME_OPEN_INI:
 		if (StyleTheme_IsCustom(np2StyleTheme) && ThemeEditor_ConfirmDiscard(dialog, *context)) EndDialog(dialog, IDC_THEME_OPEN_INI);
