@@ -135,7 +135,8 @@ void ReadWebDAVFields(HWND dialog, WebDAVSettings &proposed) noexcept {
 }
 
 HINTERNET OpenWebDAVSession(const WebDAVSettings &settings) noexcept {
-	HINTERNET session = OpenWebDAVSession(settings);
+	HINTERNET session = WinHttpOpen(L"Notepad4-TxtSyntax/1.0",
+		WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
 	if (!session) return nullptr;
 	if (*settings.proxy) {
 		WINHTTP_PROXY_INFO info{};
@@ -342,11 +343,11 @@ INT_PTR CALLBACK WebDAVDialogProc(HWND dialog, UINT message, WPARAM wParam, LPAR
 	if (*proposed.user && !ProbeWrite(proposed, writeStatus, passwordOverride)
 		&& (writeStatus == HTTP_STATUS_NOT_FOUND || writeStatus == HTTP_STATUS_FORBIDDEN)) {
 		SecureZeroMemory(password, sizeof(password));
-		WCHAR message[256]{};
-		swprintf_s(message, LocalText(
+		WCHAR statusText[256]{};
+		swprintf_s(statusText, LocalText(
 			L"Could not create backup files in the WebDAV folder (HTTP %lu).",
 			L"无法在 WebDAV 文件夹中创建备份文件（HTTP %lu）。"), writeStatus);
-		SetDlgItemTextW(dialog, IDC_WEBDAV_CREDENTIAL_STATUS, message);
+		SetDlgItemTextW(dialog, IDC_WEBDAV_CREDENTIAL_STATUS, statusText);
 		UpdateWindow(GetDlgItem(dialog, IDC_WEBDAV_CREDENTIAL_STATUS));
 		return TRUE;
 	}
@@ -445,7 +446,8 @@ bool TransferWebDAVRaw(const WebDAVSettings &settings, LPCWSTR rootUrl, LPCWSTR 
 				if (!got) break;
 				DWORD written = 0;
 				if (!WinHttpWriteData(request, buffer, got, &written) || written != got) {
-						break;
+					success = false;
+					break;
 				}
 			}
 		}
@@ -661,8 +663,8 @@ constexpr LPCWSTR ConfigFileNames[] = {
 constexpr unsigned char ConfigArchiveMagic[] = {'N', '4', 'C', 'F', 'G', '0', '1', 0};
 constexpr size_t MaxConfigFileSize = 4 * 1024 * 1024;
 constexpr size_t MaxConfigArchiveSize = 32 * 1024 * 1024;
-// Archive indexes are fixed for compatibility. SyntaxConfigs stays at 19 and
-// Personal.ini is appended as index 20 so existing .n4cfg files keep working.
+// Archive indexes are fixed for compatibility. SyntaxConfigs stays at 20 and
+// Personal.ini is appended as index 21 so existing .n4cfg files keep working.
 constexpr uint32_t SyntaxConfigIndex = static_cast<uint32_t>(std::size(ConfigFileNames) - 2);
 constexpr uint32_t PersonalConfigIndex = static_cast<uint32_t>(std::size(ConfigFileNames) - 1);
 static_assert(SyntaxConfigIndex == 20, "keep the archive index of the syntax entry stable");
@@ -1552,10 +1554,10 @@ INT_PTR CALLBACK ConfigManagerDialogProc(HWND dialog, UINT message, WPARAM wPara
 			if (IsCloudHistory(dialog)) {
 				DWORD status = 0;
 				if (!PruneWebDAVVersions(context.cloud, context.limit, status)) {
-					WCHAR message[256]{};
-					swprintf_s(message, LocalText(L"Could not clean up WebDAV versions (HTTP %lu).",
+					WCHAR statusText[256]{};
+					swprintf_s(statusText, LocalText(L"Could not clean up WebDAV versions (HTTP %lu).",
 						L"无法清理 WebDAV 版本（HTTP %lu）。"), status);
-					ShowCenteredMessageBox(dialog, message, LocalText(L"Clean Up Backups", L"清理备份"), MB_OK | MB_ICONERROR);
+					ShowCenteredMessageBox(dialog, statusText, LocalText(L"Clean Up Backups", L"清理备份"), MB_OK | MB_ICONERROR);
 					return TRUE;
 				}
 			} else {
