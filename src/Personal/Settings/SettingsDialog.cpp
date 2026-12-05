@@ -118,23 +118,24 @@ static bool Settings_IsSwitch(UINT command) noexcept {
 struct SettingsChoice {
 	UINT first, last;
 	LPCWSTR english, chinese;
+	UINT defaultCommand = 0;
 };
 
-static constexpr SettingsChoice themeChoice{IDM_VIEW_STYLE_THEME_DEFAULT, IDM_VIEW_STYLE_THEME_DARK, L"Theme", L"主题"};
+static constexpr SettingsChoice themeChoice{IDM_VIEW_STYLE_THEME_DEFAULT, IDM_VIEW_STYLE_THEME_DARK, L"Theme", L"主题", IDM_VIEW_STYLE_THEME_DEFAULT};
 static constexpr SettingsChoice settingsChoices[] = {
 	{IDM_ENCODING_ANSI, IDM_ENCODING_UTF8SIGN, L"Document encoding", L"文档编码"},
-	{IDM_LINEENDINGS_CRLF, IDM_LINEENDINGS_LF, L"Document line endings", L"文档换行符"},
+	{IDM_LINEENDINGS_CRLF, IDM_LINEENDINGS_LF, L"Document line endings", L"文档换行符", IDM_LINEENDINGS_CRLF},
 	{IDM_VIEW_FONTQUALITY_DEFAULT, IDM_VIEW_FONTQUALITY_CLEARTYPE, L"Font rendering", L"字体渲染"},
-	{IDM_VIEW_CARET_STYLE_BLOCK, IDM_VIEW_CARET_STYLE_WIDTH3, L"Caret shape", L"光标形状"},
-	{IDM_LINE_SELECTION_MODE_NONE, IDM_LINE_SELECTION_MODE_OLDVS, L"Line selection", L"行选择方式"},
-	{IDM_VIEW_SHOWCALLTIP_OFF, IDM_VIEW_SHOWCALLTIP_ABGR, L"Call tips", L"调用提示"},
+	{IDM_VIEW_CARET_STYLE_BLOCK, IDM_VIEW_CARET_STYLE_WIDTH3, L"Caret shape", L"光标形状", IDM_VIEW_CARET_STYLE_WIDTH1},
+	{IDM_LINE_SELECTION_MODE_NONE, IDM_LINE_SELECTION_MODE_OLDVS, L"Line selection", L"行选择方式", IDM_LINE_SELECTION_MODE_VS},
+	{IDM_VIEW_SHOWCALLTIP_OFF, IDM_VIEW_SHOWCALLTIP_ABGR, L"Call tips", L"调用提示", IDM_VIEW_SHOWCALLTIP_OFF},
 	{IDM_VIEW_HIGHLIGHTCURRENTLINE_NONE, IDM_VIEW_HIGHLIGHTCURRENTLINE_FRAME, L"Current line highlight", L"当前行高亮"},
 	{IDM_VIEW_SCROLLPASTLASTLINE_ONE, IDM_VIEW_SCROLLPASTLASTLINE_QUARTER, L"Scroll past end", L"末行滚动范围"},
 	{IDM_SET_RENDER_TECH_GDI, IDM_SET_RENDER_TECH_D3D, L"Rendering technology", L"渲染技术"},
-	{IDM_SET_BIDIRECTIONAL_NONE, IDM_SET_BIDIRECTIONAL_R2L, L"Bidirectional text", L"双向文本"},
+	{IDM_SET_BIDIRECTIONAL_NONE, IDM_SET_BIDIRECTIONAL_R2L, L"Bidirectional text", L"双向文本", IDM_SET_BIDIRECTIONAL_NONE},
 	{IDM_VIEW_SHOWFILENAMEONLY, IDM_VIEW_SHOWEXCERPT, L"Title bar contents", L"标题栏显示内容"},
 	{IDM_VIEW_NOESCFUNC, IDM_VIEW_ESCEXIT, L"Escape key", L"Esc 键行为"},
-	{IDM_LANG_USER_DEFAULT, IDM_LANG_CHINESE_SIMPLIFIED, L"Interface language", L"界面语言"},
+	{IDM_LANG_USER_DEFAULT, IDM_LANG_CHINESE_SIMPLIFIED, L"Interface language", L"界面语言", IDM_LANG_USER_DEFAULT},
 };
 
 static const SettingsChoice *Settings_GetChoice(UINT command) noexcept {
@@ -395,9 +396,21 @@ static LRESULT CALLBACK Settings_FormProc(HWND form, UINT message, WPARAM wParam
 		ScreenToClient(form, &client);
 		const HWND control = ChildWindowFromPointEx(form, client, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT);
 		if (!control || control == form) return 0;
-		const UINT command = static_cast<UINT>(GetDlgCtrlID(control));
-		const ToggleDefault *defaultValue = ToggleFor(command);
-		if (!defaultValue) return 0;
+		UINT command = static_cast<UINT>(GetDlgCtrlID(control));
+		UINT resetCommand = command;
+		if (command == SettingsCombo) {
+			const LRESULT index = SendMessageW(control, CB_GETCURSEL, 0, 0);
+			if (index < 0) return 0;
+			const UINT current = static_cast<UINT>(SendMessageW(control, CB_GETITEMDATA, index, 0));
+			const SettingsChoice *choice = Settings_GetChoice(current);
+			if (!choice || !choice->defaultCommand || choice->defaultCommand == current) return 0;
+			resetCommand = choice->defaultCommand;
+		} else {
+			const ToggleDefault *defaultValue = ToggleFor(command);
+			if (!defaultValue) return 0;
+			const UINT state = GetMenuState(*settingsMainMenu, command, MF_BYCOMMAND);
+			if (state == UINT(-1) || defaultValue->checked == ((state & MF_CHECKED) != 0)) return 0;
+		}
 		HMENU menu = CreatePopupMenu();
 		if (!menu) return 0;
 		AppendMenuW(menu, MF_STRING, 1, Settings_IsChinese() ? L"恢复默认" : L"Reset to default");
@@ -405,11 +418,8 @@ static LRESULT CALLBACK Settings_FormProc(HWND form, UINT message, WPARAM wParam
 			TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, point.x, point.y, 0, form, nullptr);
 		DestroyMenu(menu);
 		if (selected == 1) {
-			const UINT state = GetMenuState(*settingsMainMenu, command, MF_BYCOMMAND);
-			if (state != UINT(-1) && defaultValue->checked != ((state & MF_CHECKED) != 0)) {
-				Settings_Invoke(GetParent(form), command);
-				Settings_Refresh(GetParent(form));
-			}
+			Settings_Invoke(GetParent(form), resetCommand);
+			Settings_Refresh(GetParent(form));
 		}
 		return 0;
 	}
@@ -639,7 +649,14 @@ static void Settings_Fill(HWND dialog) {
 	bool canReset = false;
 	if (!*query) {
 		const int count = GetMenuItemCount(category);
-		for (int index = 0; index < count && !canReset; ++index) canReset = ToggleFor(GetMenuItemID(category, index)) != nullptr;
+		for (int index = 0; index < count && !canReset; ++index) {
+			const UINT command = GetMenuItemID(category, index);
+			canReset = ToggleFor(command) != nullptr;
+			if (!canReset) {
+				const SettingsChoice *choice = Settings_GetChoice(command);
+				canReset = choice && choice->defaultCommand && command == choice->first;
+			}
+		}
 	}
 	EnableWindow(GetDlgItem(dialog, IDC_SETTINGS_RESET_CATEGORY), canReset);
 	SendMessageW(form, WM_SETREDRAW, TRUE, 0);
@@ -659,6 +676,14 @@ static void Settings_ResetCategory(HWND dialog, HMENU menu) {
 			const UINT state = GetMenuState(*settingsMainMenu, command, MF_BYCOMMAND);
 			if (state != UINT(-1) && !(state & (MF_DISABLED | MF_GRAYED)) && setting->checked != ((state & MF_CHECKED) != 0)) {
 				Settings_Invoke(dialog, command);
+			}
+		} else if (const SettingsChoice *choice = Settings_GetChoice(command)) {
+			if (choice->defaultCommand && command == choice->first) {
+				MsgInitMenu(GetWindow(dialog, GW_OWNER), reinterpret_cast<WPARAM>(*settingsMainMenu), 0);
+				const UINT state = GetMenuState(*settingsMainMenu, choice->defaultCommand, MF_BYCOMMAND);
+				if (state != UINT(-1) && !(state & (MF_DISABLED | MF_GRAYED)) && !(state & MF_CHECKED)) {
+					Settings_Invoke(dialog, choice->defaultCommand);
+				}
 			}
 		}
 	}
