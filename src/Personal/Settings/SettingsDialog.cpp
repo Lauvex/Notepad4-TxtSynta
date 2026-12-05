@@ -490,6 +490,11 @@ static void Settings_Invoke(HWND dialog, UINT command) noexcept {
 	Dialog_SetCommandSource(source);
 }
 
+static bool Settings_RequiresRestart(UINT command) noexcept {
+	return (command >= IDM_LANG_USER_DEFAULT && command <= IDM_LANG_CHINESE_SIMPLIFIED)
+		|| (command >= IDM_SET_RENDER_TECH_GDI && command <= IDM_SET_RENDER_TECH_D3D);
+}
+
 static void Settings_AddRows(SettingsForm &layout, HMENU menu, LPCWSTR query, LPCWSTR title) {
 	std::vector<const SettingsChoice *> drawn;
 	for (int index = 0; index < GetMenuItemCount(menu); ++index) {
@@ -509,8 +514,9 @@ static void Settings_AddRows(SettingsForm &layout, HMENU menu, LPCWSTR query, LP
 		if (const SettingsChoice *choice = Settings_GetChoice(command)) {
 			if (std::find(drawn.begin(), drawn.end(), choice) != drawn.end()) continue;
 			drawn.push_back(choice);
-			const LPCWSTR fieldName = layout.chinese ? choice->chinese : choice->english;
-			bool matches = !*query || matchesDetail || StrStrIW(fieldName, query) || StrStrIW(title, query);
+			std::wstring fieldName = layout.chinese ? choice->chinese : choice->english;
+			if (Settings_RequiresRestart(command)) fieldName += layout.chinese ? L"（需重启）" : L" (restart required)";
+			bool matches = !*query || matchesDetail || StrStrIW(fieldName.c_str(), query) || StrStrIW(title, query);
 			std::vector<std::pair<UINT, std::wstring>> options;
 			for (int i = 0; i < GetMenuItemCount(menu); ++i) {
 				const UINT option = GetMenuItemID(menu, i);
@@ -523,7 +529,7 @@ static void Settings_AddRows(SettingsForm &layout, HMENU menu, LPCWSTR query, LP
 			}
 			if (!matches || options.empty()) continue;
 			const int labelWidth = controlWidth / 3;
-			layout.Add(WC_STATICW, fieldName, SS_CENTERIMAGE, 0, layout.padding, labelWidth, layout.rowHeight);
+			layout.Add(WC_STATICW, fieldName.c_str(), SS_CENTERIMAGE, 0, layout.padding, labelWidth, layout.rowHeight);
 			const HWND combo = layout.Add(WC_COMBOBOXW, L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS,
 				SettingsCombo, layout.padding + labelWidth, controlWidth - labelWidth, layout.rowHeight * 9);
 			RECT field{};
