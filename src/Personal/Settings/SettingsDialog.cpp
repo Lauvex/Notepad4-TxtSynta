@@ -52,22 +52,9 @@ static void Settings_CleanLabel(WCHAR *label) noexcept {
 	*out = 0;
 }
 
-static void Settings_AddCategory(HWND tree, HTREEITEM parent, HMENU menu, WCHAR *label) {
-	Settings_CleanLabel(label);
-	TVINSERTSTRUCTW node{};
-	node.hParent = parent;
-	node.hInsertAfter = TVI_LAST;
-	node.item.mask = TVIF_TEXT | TVIF_PARAM;
-	node.item.pszText = label;
-	node.item.lParam = reinterpret_cast<LPARAM>(menu);
-	HTREEITEM category = TreeView_InsertItem(tree, &node);
-	for (int i = 0; i < GetMenuItemCount(menu); ++i) {
-	 if (HMENU child = GetSubMenu(menu, i)) {
-	  WCHAR name[256]{};
-	  GetMenuStringW(menu, i, name, COUNTOF(name), MF_BYPOSITION);
-	  Settings_AddCategory(tree, category, child, name);
-	 }
-	}
+static void Settings_AddCategory(HWND list, HMENU menu, LPCWSTR label) {
+	const int index = static_cast<int>(SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label)));
+	if (index >= 0) SendMessageW(list, LB_SETITEMDATA, index, reinterpret_cast<LPARAM>(menu));
 }
 
 static bool Settings_IsChinese() noexcept {
@@ -75,14 +62,11 @@ static bool Settings_IsChinese() noexcept {
 	return PRIMARYLANGID(language) == LANG_CHINESE && !IsChineseTraditionalSubLang(SUBLANGID(language));
 }
 
-static HMENU Settings_Category(HWND tree, HTREEITEM category, WCHAR *title, int capacity) {
-	TVITEMW item{};
-	item.mask = TVIF_PARAM | TVIF_TEXT;
-	item.hItem = category;
-	item.pszText = title;
-	item.cchTextMax = capacity;
-	TreeView_GetItem(tree, &item);
-	return reinterpret_cast<HMENU>(item.lParam);
+static HMENU Settings_Category(HWND list, int index, WCHAR *title, int capacity) {
+	if (index < 0 || index >= static_cast<int>(SendMessageW(list, LB_GETCOUNT, 0, 0))) return nullptr;
+	SendMessageW(list, LB_GETTEXT, index, reinterpret_cast<LPARAM>(title));
+	(void)capacity;
+	return reinterpret_cast<HMENU>(SendMessageW(list, LB_GETITEMDATA, index, 0));
 }
 
 static bool Settings_IsSwitch(UINT command) noexcept {
@@ -278,7 +262,7 @@ static HMENU Settings_CreatePages(HWND tree, bool chinese) {
 		}
 		WCHAR label[96]{};
 		lstrcpynW(label, chinese ? page.name.cn : page.name.en, COUNTOF(label));
-		if (AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(group), label)) Settings_AddCategory(tree, TVI_ROOT, group, label);
+		if (AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(group), label)) Settings_AddCategory(tree, group, label);
 		else DestroyMenu(group);
 	}
 	DestroyMenu(source);
@@ -328,10 +312,7 @@ static void Settings_ApplyTheme(HWND dialog) {
 	const auto colors = PersonalTheme_DialogColors();
 	PersonalTheme_ApplyFrame(dialog);
 	const HWND tree = GetDlgItem(dialog, IDC_SETTINGS_TREE);
-	SetWindowTheme(tree, dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
-	TreeView_SetBkColor(tree, colors.field);
-	TreeView_SetTextColor(tree, colors.text);
-	TreeView_SetLineColor(tree, colors.border);
+	SetWindowTheme(tree, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
 	const HWND form = GetDlgItem(dialog, IDC_SETTINGS_FORM);
 	SetWindowTheme(form, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
 	for (HWND control = GetWindow(form, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT)) {
@@ -343,6 +324,24 @@ static void Settings_ApplyTheme(HWND dialog) {
 		SetWindowTheme(GetDlgItem(dialog, id), dark ? L"DarkMode_Explorer" : nullptr, nullptr);
 	}
 	RedrawWindow(dialog, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+static void Settings_DrawCategory(const DRAWITEMSTRUCT *item) {
+	const auto colors = PersonalTheme_DialogColors();
+	const bool selected = (item->itemState & ODS_SELECTED) != 0;
+	HBRUSH brush = CreateSolidBrush(selected ? GetSysColor(COLOR_HIGHLIGHT) : colors.field);
+	FillRect(item->hDC, &item->rcItem, brush);
+	DeleteObject(brush);
+	WCHAR text[128]{};
+	if (SendMessageW(item->hwndItem, LB_GETTEXT, item->itemID, reinterpret_cast<LPARAM>(text)) < 0) return;
+	const UINT dpi = GetWindowDPI(item->hwndItem);
+	RECT rect = item->rcItem;
+	rect.left += MulDiv(14, dpi, USER_DEFAULT_SCREEN_DPI);
+	SetBkMode(item->hDC, TRANSPARENT);
+	SetTextColor(item->hDC, selected ? GetSysColor(COLOR_HIGHLIGHTTEXT) : colors.text);
+	HGDIOBJ oldFont = SelectObject(item->hDC, reinterpret_cast<HFONT>(SendMessageW(item->hwndItem, WM_GETFONT, 0, 0)));
+	DrawTextW(item->hDC, text, -1, &rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+	SelectObject(item->hDC, oldFont);
 }
 
 constexpr UINT SettingsSearchTimer = 1;
@@ -579,7 +578,8 @@ static void Settings_Fill(HWND dialog) {
 	const HWND form = GetDlgItem(dialog, IDC_SETTINGS_FORM);
 	WCHAR title[256]{}, query[128]{};
 	GetDlgItemTextW(dialog, IDC_SETTINGS_QUERY, query, COUNTOF(query));
-	const HMENU category = Settings_Category(tree, TreeView_GetSelection(tree), title, COUNTOF(title));
+	const int selection = static_cast<int>(SendMessageW(tree, LB_GETCURSEL, 0, 0));
+	const HMENU category = Settings_Category(tree, selection, title, COUNTOF(title));
 	SendMessageW(form, WM_SETREDRAW, FALSE, 0);
 	while (HWND child = GetWindow(form, GW_CHILD)) DestroyWindow(child);
 	RECT area{}, units{0, 0, 6, 17};
@@ -588,9 +588,10 @@ static void Settings_Fill(HWND dialog) {
 	SettingsForm layout{form, reinterpret_cast<HFONT>(SendMessageW(dialog, WM_GETFONT, 0, 0)),
 		area.right, units.right, units.right, units.bottom, Settings_IsChinese()};
 	if (*query) {
-		for (HTREEITEM root = TreeView_GetRoot(tree); root; root = TreeView_GetNextSibling(tree, root)) {
-			const HMENU menu = Settings_Category(tree, root, title, COUNTOF(title));
-			Settings_AddRows(layout, menu, query, title);
+		const int count = static_cast<int>(SendMessageW(tree, LB_GETCOUNT, 0, 0));
+		for (int index = 0; index < count; ++index) {
+			const HMENU menu = Settings_Category(tree, index, title, COUNTOF(title));
+			if (menu) Settings_AddRows(layout, menu, query, title);
 		}
 		WCHAR heading[64]{};
 		swprintf_s(heading, layout.chinese ? L"搜索结果（%d 项）" : L"Search results (%d)", layout.rows);
@@ -729,7 +730,7 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 		SetWindowSubclass(form, Settings_FormProc, 0, 0);
 		if (HMENU menu = Settings_CreatePages(tree, cn)) {
 			SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(menu));
-			TreeView_SelectItem(tree, TreeView_GetRoot(tree));
+			SendMessageW(tree, LB_SETCURSEL, 0, 0);
 		}
 		Settings_Layout(dialog);
 		CenterDlgInParent(dialog);
@@ -755,22 +756,36 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 		|| message == WM_CTLCOLORLISTBOX || message == WM_CTLCOLORBTN) {
 		return PersonalTheme_ControlColor(message, reinterpret_cast<HDC>(wParam));
 	}
+	if (message == WM_MEASUREITEM) {
+		auto *measure = reinterpret_cast<MEASUREITEMSTRUCT *>(lParam);
+		if (measure->CtlID == IDC_SETTINGS_TREE) {
+			measure->itemHeight = MulDiv(34, GetWindowDPI(dialog), USER_DEFAULT_SCREEN_DPI);
+			return TRUE;
+		}
+		return FALSE;
+	}
+	if (message == WM_DRAWITEM) {
+		const auto *item = reinterpret_cast<const DRAWITEMSTRUCT *>(lParam);
+		if (item->CtlID == IDC_SETTINGS_TREE) {
+			Settings_DrawCategory(item);
+			return TRUE;
+		}
+		return FALSE;
+	}
 	if (message == WM_NOTIFY) {
 		const LRESULT draw = PersonalTheme_DrawButton(reinterpret_cast<const NMHDR *>(lParam));
 		if (draw != -1) {
 			SetWindowLongPtrW(dialog, DWLP_MSGRESULT, draw);
 			return TRUE;
 		}
-		const auto *event = reinterpret_cast<const NMHDR *>(lParam);
-		if (event->idFrom != IDC_SETTINGS_TREE) return FALSE;
-		if (event->code != TVN_SELCHANGEDW) return FALSE;
-		// Keep an active search query when the user clicks a category: the
-		// results stay global until the query is cleared explicitly.
-		Settings_Fill(dialog);
-		return TRUE;
+		return FALSE;
 	}
 	if (message != WM_COMMAND) return FALSE;
 	const UINT control = LOWORD(wParam);
+	if (control == IDC_SETTINGS_TREE && HIWORD(wParam) == LBN_SELCHANGE) {
+		Settings_Fill(dialog);
+		return TRUE;
+	}
 	if (control == IDC_SETTINGS_QUERY && HIWORD(wParam) == EN_CHANGE) {
 		SetTimer(dialog, SettingsSearchTimer, 120, nullptr);
 		return TRUE;
@@ -789,7 +804,8 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 	}
 	if (control == IDC_SETTINGS_RESET_CATEGORY) {
 		WCHAR title[256]{};
-		const HMENU category = Settings_Category(tree, TreeView_GetSelection(tree), title, COUNTOF(title));
+		const int selection = static_cast<int>(SendMessageW(tree, LB_GETCURSEL, 0, 0));
+	const HMENU category = Settings_Category(tree, selection, title, COUNTOF(title));
 		if (category && ShowCenteredMessageBox(dialog, cn ? L"恢复此分类中支持即时重置的开关？" : L"Reset the supported switches in this category?",
 			L"Notepad4", MB_YESNO | MB_DEFBUTTON2) == IDYES) {
 			Settings_ResetCategory(dialog, category);

@@ -2362,7 +2362,7 @@ static LRESULT CALLBACK SettingsMenuFilter(int code, WPARAM wParam, LPARAM lPara
 	if (code == MSGF_MENU && selectedPopup) {
 		const auto *msg = reinterpret_cast<const MSG *>(lParam);
 		const bool mouse = msg->message == WM_LBUTTONUP;
-		const bool keyboard = msg->message == WM_KEYDOWN && msg->wParam == VK_RETURN;
+		const bool keyboard = msg->message == WM_KEYDOWN && (msg->wParam == VK_RETURN || msg->wParam == VK_SPACE);
 		if (mouse || keyboard) {
 			RECT rect{};
 			const UINT command = GetMenuItemID(selectedPopup, selectedPosition);
