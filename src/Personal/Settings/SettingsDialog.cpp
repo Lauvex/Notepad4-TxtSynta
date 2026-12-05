@@ -598,6 +598,16 @@ static void Settings_AddRows(SettingsForm &layout, HMENU menu, LPCWSTR query, LP
 		}
 		layout.height += layout.rowHeight;
 		++layout.rows;
+		if (command == IDM_VIEW_TABSETTINGS) {
+			const int labelWidth = controlWidth / 3;
+			layout.Add(WC_STATICW, layout.chinese ? L"制表符宽度" : L"Tab width", SS_CENTERIMAGE,
+				0, layout.padding, labelWidth, layout.rowHeight);
+			WCHAR widthText[16]{};
+			swprintf_s(widthText, L"%d", SciCall_GetTabWidth());
+			layout.Add(WC_EDITW, widthText, WS_TABSTOP | ES_NUMBER, IDC_SETTINGS_TAB_WIDTH,
+				layout.padding + labelWidth, controlWidth - labelWidth, layout.rowHeight);
+			layout.height += layout.rowHeight + layout.padding;
+		}
 		if (detail) {
 			const int inset = layout.padding * 2;
 			const HDC dc = GetDC(layout.form);
@@ -874,6 +884,13 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 	}
 	if (control == IDC_SETTINGS_QUERY && HIWORD(wParam) == EN_CHANGE) {
 		SetTimer(dialog, SettingsSearchTimer, 120, nullptr);
+		return TRUE;
+	}
+	if (control == IDC_SETTINGS_TAB_WIDTH && HIWORD(wParam) == EN_KILLFOCUS) {
+		BOOL valid = FALSE;
+		const UINT width = GetDlgItemInt(dialog, IDC_SETTINGS_TAB_WIDTH, &valid, FALSE);
+		if (valid && width >= 1 && width <= 256) SciCall_SetTabWidth(static_cast<int>(width));
+		Settings_Refresh(dialog);
 		return TRUE;
 	}
 	const bool cn = Settings_IsChinese();
