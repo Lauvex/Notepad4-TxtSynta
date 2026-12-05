@@ -38,6 +38,15 @@ struct MenuMatch {
 constexpr auto QueryWhitespace = L" \t\r\n\u3000";
 constexpr auto MenuPathSeparator = L" · ";
 
+// Search history is stored as one INI value. Escape '|' (the entry separator)
+// and '\' so regex alternation and backslashes survive a save/load round trip.
+void AppendHistoryEntry(std::wstring &out, std::wstring_view entry) {
+	for (const wchar_t ch : entry) {
+		if (ch == L'\\' || ch == L'|') out.push_back(L'\\');
+		out.push_back(ch);
+	}
+}
+
 struct SearchContext {
 	const HMENU &menu;
 	const MRUList *recent;
@@ -756,15 +765,22 @@ void GlobalSearch_GetOptions(bool &matchCase, bool &wholeWord, bool &useRegex) n
 void GlobalSearch_SetHistory(LPCWSTR history) noexcept {
 	g_searchHistory.clear();
 	if (!history) return;
-	const wchar_t *p = history;
-	while (*p) {
-		const wchar_t *next = wcschr(p, L'|');
-		const size_t length = next ? static_cast<size_t>(next - p) : wcslen(p);
-		if (length) g_searchHistory.emplace_back(p, length);
-		if (g_searchHistory.size() >= 10) break;
-		if (!next) break;
-		p = next + 1;
+	std::wstring current;
+	for (const wchar_t *p = history; *p; ++p) {
+		if (*p == L'\\' && (p[1] == L'|' || p[1] == L'\\')) {
+			current.push_back(p[1]);
+			++p;
+		} else if (*p == L'|') {
+			if (!current.empty()) {
+				g_searchHistory.push_back(current);
+				current.clear();
+				if (g_searchHistory.size() >= 10) return;
+			}
+		} else {
+			current.push_back(*p);
+		}
 	}
+	if (!current.empty() && g_searchHistory.size() < 10) g_searchHistory.push_back(std::move(current));
 }
 
 void GlobalSearch_SetScope(bool menu, bool tabs, bool text, bool recent) noexcept {
@@ -777,13 +793,12 @@ void GlobalSearch_GetScope(bool &menu, bool &tabs, bool &text, bool &recent) noe
 
 void GlobalSearch_GetHistory(LPWSTR history, int capacity) noexcept {
 	if (!history || capacity <= 0) return;
-	history[0] = 0;
+	std::wstring serialized;
 	for (size_t i = 0; i < g_searchHistory.size(); ++i) {
-		if (i) lstrcatW(history, L"|");
-		lstrcatW(history, g_searchHistory[i].c_str());
-		if (lstrlenW(history) >= capacity - 1) break;
+		if (i) serialized.push_back(L'|');
+		AppendHistoryEntry(serialized, g_searchHistory[i]);
 	}
-	history[capacity - 1] = 0;
+	wcsncpy_s(history, static_cast<size_t>(capacity), serialized.c_str(), _TRUNCATE);
 }
 
 void GlobalSearch_Show(HINSTANCE resources, HWND owner, const HMENU &menu,
