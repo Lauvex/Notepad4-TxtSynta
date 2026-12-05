@@ -1164,6 +1164,7 @@ void RefreshVersionHistory(HWND dialog, ConfigManagerContext &context) {
 	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_REFRESH), !cloud || canUseCloud);
 	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_RESTORE_VERSION), FALSE);
 	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_DELETE_VERSION), FALSE);
+	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_PREVIEW), FALSE);
 	const HWND list = GetDlgItem(dialog, IDC_CONFIG_VERSIONS);
 	ListBox_ResetContent(list);
 	context.versions.clear();
@@ -1205,6 +1206,7 @@ void RefreshVersionHistory(HWND dialog, ConfigManagerContext &context) {
 	SetDlgItemTextW(dialog, IDC_CONFIG_HISTORY_STATUS, message);
 	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_RESTORE_VERSION), !context.versions.empty());
 	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_DELETE_VERSION), !context.versions.empty());
+	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_PREVIEW), !context.versions.empty());
 }
 
 uint32_t ArchiveFileCount(LPCWSTR path) noexcept {
@@ -1444,6 +1446,15 @@ COLORREF DiffAccent(ArchiveDiffState state, bool dark) noexcept {
 	}
 }
 
+LPCWSTR ShortDiffStatus(ArchiveDiffState state) noexcept {
+	switch (state) {
+	case ArchiveDiffState::Changed: return LocalText(L"Changed", L"修改");
+	case ArchiveDiffState::New: return LocalText(L"New", L"新增");
+	case ArchiveDiffState::Unreadable: return LocalText(L"Unreadable", L"无法读取");
+	default: return LocalText(L"Same", L"相同");
+	}
+}
+
 void SetDiffRichText(HWND dialog, ArchiveDiffContext &context, const std::wstring &text) {
 	const HWND edit = GetDlgItem(dialog, IDC_DIFF_TEXT);
 	if (!edit) return;
@@ -1465,6 +1476,7 @@ void SetDiffRichText(HWND dialog, ArchiveDiffContext &context, const std::wstrin
 	const COLORREF delText = dark ? RGB(240, 150, 155) : RGB(150, 30, 40);
 	const COLORREF delBack = dark ? RGB(56, 32, 34) : RGB(253, 235, 236);
 	const COLORREF headerText = Chrome_MixColor(colors.text, colors.field, dark ? 30 : 20);
+	const COLORREF numberText = Chrome_MixColor(colors.text, colors.field, 48);
 	size_t position = 0;
 	size_t lineIndex = 0;
 	while (position < text.size()) {
@@ -1478,13 +1490,37 @@ void SetDiffRichText(HWND dialog, ArchiveDiffContext &context, const std::wstrin
 		const bool deletion = first == L'-' && position + 1 < contentEnd && text[position + 1] == L' ';
 		const bool title = lineIndex < 2;
 		const bool header = lineIndex == 3;
-		CHARFORMAT2W format{sizeof(format)};
-		format.dwMask = CFM_COLOR | CFM_BACKCOLOR | CFM_BOLD;
-		format.dwEffects = (title || header) ? CFE_BOLD : 0;
-		format.crTextColor = addition ? addText : deletion ? delText : header ? headerText : colors.text;
-		format.crBackColor = addition ? addBack : deletion ? delBack : colors.field;
-		SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(position), static_cast<LPARAM>(end));
-		SendMessageW(edit, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&format));
+		const COLORREF lineText = addition ? addText : deletion ? delText : header ? headerText : colors.text;
+		const COLORREF lineBack = addition ? addBack : deletion ? delBack : colors.field;
+		if (title || header) {
+			CHARFORMAT2W format{sizeof(format)};
+			format.dwMask = CFM_COLOR | CFM_BACKCOLOR | CFM_BOLD;
+			format.dwEffects = CFE_BOLD;
+			format.crTextColor = lineText;
+			format.crBackColor = lineBack;
+			SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(position), static_cast<LPARAM>(end));
+			SendMessageW(edit, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&format));
+		} else if (position < contentEnd) {
+			size_t prefixEnd = text.find(L" | ", position);
+			prefixEnd = prefixEnd == std::wstring::npos || prefixEnd + 3 > end ? position : prefixEnd + 3;
+			if (prefixEnd > position) {
+				CHARFORMAT2W prefix{sizeof(prefix)};
+				prefix.dwMask = CFM_COLOR | CFM_BACKCOLOR;
+				prefix.crTextColor = numberText;
+				prefix.crBackColor = lineBack;
+				SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(position), static_cast<LPARAM>(prefixEnd));
+				SendMessageW(edit, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&prefix));
+			}
+			if (prefixEnd < end) {
+				CHARFORMAT2W content{sizeof(content)};
+				content.dwMask = CFM_COLOR | CFM_BACKCOLOR | CFM_BOLD;
+				content.dwEffects = (addition || deletion) ? CFE_BOLD : 0;
+				content.crTextColor = lineText;
+				content.crBackColor = lineBack;
+				SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(prefixEnd), static_cast<LPARAM>(end));
+				SendMessageW(edit, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&content));
+			}
+		}
 		position = end;
 		++lineIndex;
 	}
@@ -1518,9 +1554,18 @@ void DrawArchiveDiffItem(const DRAWITEMSTRUCT &item, const ArchiveDiffContext &c
 	WCHAR label[256]{};
 	SendMessageW(item.hwndItem, LB_GETTEXT, item.itemID, reinterpret_cast<LPARAM>(label));
 	SetBkMode(item.hDC, TRANSPARENT);
-	SetTextColor(item.hDC, selected && !dark ? GetSysColor(COLOR_HIGHLIGHTTEXT) : colors.text);
 	HGDIOBJ oldFont = SelectObject(item.hDC, reinterpret_cast<HFONT>(SendMessageW(item.hwndItem, WM_GETFONT, 0, 0)));
+	const auto &entry = context.entries[item.itemID];
+	const LPCWSTR status = ShortDiffStatus(entry.state);
+	SIZE statusSize{};
+	GetTextExtentPoint32W(item.hDC, status, lstrlenW(status), &statusSize);
+	RECT statusRect = row;
+	statusRect.left = std::max(row.left, row.right - statusSize.cx);
+	row.right = std::max(row.left, statusRect.left - MulDiv(8, GetWindowDPI(item.hwndItem), USER_DEFAULT_SCREEN_DPI));
+	SetTextColor(item.hDC, selected && !dark ? GetSysColor(COLOR_HIGHLIGHTTEXT) : colors.text);
 	DrawTextW(item.hDC, label, -1, &row, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+	SetTextColor(item.hDC, DiffAccent(entry.state, dark));
+	DrawTextW(item.hDC, status, -1, &statusRect, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
 	SelectObject(item.hDC, oldFont);
 }
 
@@ -1528,19 +1573,20 @@ void ShowArchiveDiffEntry(HWND dialog, ArchiveDiffContext &context, int index) {
 	if (index < 0 || static_cast<size_t>(index) >= context.entries.size()) return;
 	const auto &entry = context.entries[static_cast<size_t>(index)];
 	std::wstring text = entry.name + L"\r\n" + entry.status + L"\r\n\r\n";
+	std::wstring statusLine = entry.name + L"  ·  " + entry.status;
 	if (!entry.hasCurrent) {
 		text += LocalText(L"This file is not present in the current configuration; restoring will add it.\r\n\r\n",
 			L"当前配置中没有此文件，恢复时会新增。\r\n\r\n");
 	} else if (entry.current == entry.archive) {
 		text += LocalText(L"Contents are identical.", L"内容相同。");
 		SetDiffRichText(dialog, context, text);
-		SetDlgItemTextW(dialog, IDC_DIFF_STATUS, (entry.name + L"  ·  " + entry.status).c_str());
+		SetDlgItemTextW(dialog, IDC_DIFF_STATUS, statusLine.c_str());
 		return;
 	} else if (entry.index == SyntaxConfigIndex) {
 		text += LocalText(L"Syntax overrides are stored as a binary bundle; line diff is unavailable.",
 			L"语法覆盖以二进制配置包保存，无法逐行比较。");
 		SetDiffRichText(dialog, context, text);
-		SetDlgItemTextW(dialog, IDC_DIFF_STATUS, (entry.name + L"  ·  " + entry.status).c_str());
+		SetDlgItemTextW(dialog, IDC_DIFF_STATUS, statusLine.c_str());
 		return;
 	}
 
@@ -1554,6 +1600,9 @@ void ShowArchiveDiffEntry(HWND dialog, ArchiveDiffContext &context, int index) {
 		std::vector<std::wstring> oldLines, newLines;
 		SplitDiffLines(oldText, oldLines);
 		SplitDiffLines(newText, newLines);
+		WCHAR counts[64]{};
+		swprintf_s(counts, L"  ·  %zu → %zu 行", oldLines.size(), newLines.size());
+		statusLine += counts;
 		if (entry.current.size() > MaxDiffBytes || entry.archive.size() > MaxDiffBytes
 			|| oldLines.size() > MaxDiffLines || newLines.size() > MaxDiffLines) {
 			WCHAR summary[160]{};
@@ -1565,7 +1614,7 @@ void ShowArchiveDiffEntry(HWND dialog, ArchiveDiffContext &context, int index) {
 		}
 	}
 	SetDiffRichText(dialog, context, text);
-	SetDlgItemTextW(dialog, IDC_DIFF_STATUS, (entry.name + L"  ·  " + entry.status).c_str());
+	SetDlgItemTextW(dialog, IDC_DIFF_STATUS, statusLine.c_str());
 }
 
 void LayoutArchiveDiff(HWND dialog) noexcept {
@@ -1582,7 +1631,7 @@ void LayoutArchiveDiff(HWND dialog) noexcept {
 	const int statusY = std::max(pad, closeY - statusHeight);
 	const int contentHeight = std::max(MulDiv(40, dpi, USER_DEFAULT_SCREEN_DPI), statusY - gap - pad);
 	const int listWidth = std::clamp(static_cast<int>(client.right) / 4,
-		MulDiv(140, dpi, USER_DEFAULT_SCREEN_DPI), MulDiv(220, dpi, USER_DEFAULT_SCREEN_DPI));
+		MulDiv(160, dpi, USER_DEFAULT_SCREEN_DPI), MulDiv(240, dpi, USER_DEFAULT_SCREEN_DPI));
 	constexpr UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
 	SetWindowPos(GetDlgItem(dialog, IDC_DIFF_FILES), nullptr, pad, pad, listWidth, contentHeight, flags);
 	SetWindowPos(GetDlgItem(dialog, IDC_DIFF_TEXT), nullptr, pad + listWidth + gap, pad,
@@ -1618,8 +1667,23 @@ INT_PTR CALLBACK ArchiveDiffDlgProc(HWND dialog, UINT message, WPARAM wParam, LP
 					reinterpret_cast<LPARAM>(entry.name.c_str()));
 			}
 			if (!context->entries.empty()) {
-				SendDlgItemMessageW(dialog, IDC_DIFF_FILES, LB_SETCURSEL, 0, 0);
-				ShowArchiveDiffEntry(dialog, *context, 0);
+				size_t selected = 0;
+				bool anyChanged = false;
+				for (size_t i = 0; i < context->entries.size(); ++i) {
+					const auto state = context->entries[i].state;
+					if (state != ArchiveDiffState::Same) {
+						selected = i;
+						anyChanged = true;
+						break;
+					}
+				}
+				SendDlgItemMessageW(dialog, IDC_DIFF_FILES, LB_SETCURSEL, selected, 0);
+				ShowArchiveDiffEntry(dialog, *context, static_cast<int>(selected));
+				if (!anyChanged) {
+					SetDlgItemTextW(dialog, IDC_DIFF_STATUS,
+						LocalText(L"Archive contents match the current configuration.",
+							L"归档内容与当前配置一致。"));
+				}
 			}
 		}
 		LayoutArchiveDiff(dialog);
@@ -2015,6 +2079,7 @@ INT_PTR CALLBACK ConfigManagerDialogProc(HWND dialog, UINT message, WPARAM wPara
 			const int index = static_cast<int>(SendDlgItemMessageW(dialog, IDC_CONFIG_VERSIONS, LB_GETCURSEL, 0, 0));
 			EnableWindow(GetDlgItem(dialog, IDC_CONFIG_RESTORE_VERSION), index >= 0);
 			EnableWindow(GetDlgItem(dialog, IDC_CONFIG_DELETE_VERSION), index >= 0);
+			EnableWindow(GetDlgItem(dialog, IDC_CONFIG_PREVIEW), index >= 0);
 			if (index >= 0) ShowVersionDetails(dialog, context, index);
 		} else if (HIWORD(wParam) == LBN_DBLCLK) {
 			const int index = static_cast<int>(SendDlgItemMessageW(dialog, IDC_CONFIG_VERSIONS, LB_GETCURSEL, 0, 0));
@@ -2024,6 +2089,11 @@ INT_PTR CALLBACK ConfigManagerDialogProc(HWND dialog, UINT message, WPARAM wPara
 	case IDC_CONFIG_DELETE_VERSION:
 		DeleteSelectedVersion(dialog, context);
 		return TRUE;
+	case IDC_CONFIG_PREVIEW: {
+		const int index = static_cast<int>(SendDlgItemMessageW(dialog, IDC_CONFIG_VERSIONS, LB_GETCURSEL, 0, 0));
+		if (index >= 0) ShowArchivePreview(dialog, context, index);
+		return TRUE;
+	}
 	case IDC_CONFIG_REFRESH:
 		RefreshVersionHistory(dialog, context);
 		return TRUE;
