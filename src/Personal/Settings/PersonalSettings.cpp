@@ -39,6 +39,8 @@ constexpr Entry entries[] = {
 	{L"GlobalSearchMatchCase", Kind::Bool, offsetof(PersonalSettingsValues, searchMatchCase), false, nullptr, 0},
 	{L"GlobalSearchWholeWord", Kind::Bool, offsetof(PersonalSettingsValues, searchWholeWord), false, nullptr, 0},
 	{L"GlobalSearchRegex", Kind::Bool, offsetof(PersonalSettingsValues, searchRegex), false, nullptr, 0},
+	{L"RestoreTabs", Kind::Bool, offsetof(PersonalSettingsValues, restoreTabs), true, nullptr, 0},
+	{L"SessionTabs", Kind::String, offsetof(PersonalSettingsValues, sessionTabs), false, L"", 8192},
 };
 
 bool PersonalIniPath(LPCWSTR legacyIniPath, LPWSTR path, int capacity) noexcept {

@@ -482,3 +482,17 @@ static void Tabs_Disable() noexcept {
 	GetClientRect(hwndMain, &rc);
 	SendMessage(hwndMain, WM_SIZE, SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
 }
+
+static void PersonalSettings_SaveTabSession(PersonalSettingsValues &values) noexcept {
+	values.sessionTabs[0] = 0;
+	if (!tabsReady) return;
+	std::wstring session = std::to_wstring(activeTabIndex);
+	for (size_t index = 0; index < documentTabs.size(); ++index) {
+		LPCWSTR path = index == activeTabIndex ? szCurFile : documentTabs[index].path;
+		if (path && *path) {
+			session += L'|';
+			session += path;
+		}
+	}
+	wcsncpy_s(values.sessionTabs, session.c_str(), _TRUNCATE);
+}

@@ -93,6 +93,9 @@ static bool bPersonalSearch;
 static bool backupSettingsOnExit;
 static bool bPersonalWebDAV;
 static int personalGuideVersion;
+static bool bRestoreSessionTabs = true;
+static WCHAR startupSessionTabs[8192]{};
+static int startupSessionActive;
 static WebDAVSettings webdavSettings;
 HWND	hDlgFindReplace = nullptr;
 HWND	hDlgWarnLineEnding = nullptr;
@@ -146,6 +149,7 @@ WCHAR	szIniFile[MAX_PATH];
 WCHAR szExeRealPath[MAX_PATH];
 
 // Persist the in-memory personal settings through the Personal.ini schema.
+static void PersonalSettings_SaveTabSession(PersonalSettingsValues &values) noexcept;
 static void PersonalSettings_SaveCurrent() noexcept {
 	PersonalSettingsValues values;
 	values.tabs = bPersonalTabs;
@@ -159,6 +163,8 @@ static void PersonalSettings_SaveCurrent() noexcept {
 	values.searchMatchCase = searchCase;
 	values.searchWholeWord = searchWhole;
 	values.searchRegex = searchRegex;
+	values.restoreTabs = bRestoreSessionTabs;
+	PersonalSettings_SaveTabSession(values);
 	values.webdav = webdavSettings;
 	PersonalSettings_Save(szIniFile, values);
 }
@@ -273,6 +279,7 @@ WindowPositionRecord positionRecord;
 
 static LPWSTR lpFileList[32];
 static int cFileList = 0;
+static void RestoreStartupSession();
 static std::vector<std::wstring> startupTabFiles;
 static std::vector<std::wstring> pendingTabFiles;
 static int cchiFileList = 0;
@@ -740,10 +747,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 		bPersonalWebDAV = personal.webdavEnabled;
 		personalGuideVersion = personal.guideVersion;
 		GlobalSearch_SetOptions(personal.searchMatchCase, personal.searchWholeWord, personal.searchRegex);
+		bRestoreSessionTabs = personal.restoreTabs;
+		lstrcpynW(startupSessionTabs, personal.sessionTabs, COUNTOF(startupSessionTabs));
 		webdavSettings = personal.webdav;
 	}
 	ParseCommandLine();
 	const bool explicitNewWindow = flagNoReuseWindow;
+	if (bPersonalTabs && bRestoreSessionTabs && startupTabFiles.empty() && !flagPasteBoard
+		&& !flagNewFromClipboard && notepadAction <= NotepadReplacementAction_Default) {
+		RestoreStartupSession();
+	}
 	LoadFlags();
 
 	// set AppUserModelID
@@ -853,8 +866,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 		Tabs_Initialize();
 	}
 	if (tabsReady && openTabs) {
+		if (documentTabs.size() == 1 && StrIsEmpty(szCurFile) && !startupTabFiles.empty()) {
+			FileLoad(FileLoadFlag_Default, startupTabFiles.front().c_str());
+		}
 		for (size_t i = 1; i < startupTabFiles.size(); ++i) FileLoad(FileLoadFlag_Default, startupTabFiles[i].c_str());
 	}
+	if (startupSessionActive > 0 && tabsReady && static_cast<size_t>(startupSessionActive) < documentTabs.size()) {
+		Tabs_SwitchTo(static_cast<size_t>(startupSessionActive));
+	}
+	startupSessionActive = 0;
 	startupTabFiles.clear();
 	startupLock.Release();
 	if (personalGuideVersion < 1) {
@@ -951,6 +971,26 @@ static void HandleMatchText(MatchTextFlag flag, LPCWSTR lpszText, BOOL jumpTo) n
 // InitInstance()
 //
 //
+static void RestoreStartupSession() {
+	if (!*startupSessionTabs) return;
+	const WCHAR *separator = wcschr(startupSessionTabs, L'|');
+	if (!separator) return;
+	int active = _wtoi(startupSessionTabs);
+	std::vector<std::wstring> paths;
+	for (const WCHAR *p = separator + 1; *p;) {
+		const WCHAR *next = wcschr(p, L'|');
+		const size_t length = next ? static_cast<size_t>(next - p) : wcslen(p);
+		std::wstring path(p, length);
+		if (!path.empty() && PathFileExistsW(path.c_str())) paths.push_back(std::move(path));
+		if (!next) break;
+		p = next + 1;
+	}
+	if (paths.empty()) return;
+	startupTabFiles = std::move(paths);
+	active = std::max(0, std::min(active, static_cast<int>(startupTabFiles.size()) - 1));
+	startupSessionActive = active;
+}
+
 void InitInstance(HINSTANCE hInstance, int nCmdShow) {
 #if 0
 	StopWatch watch;
@@ -6090,6 +6130,8 @@ void LoadSettings() noexcept {
 		bPersonalWebDAV = personal.webdavEnabled;
 		personalGuideVersion = personal.guideVersion;
 		GlobalSearch_SetOptions(personal.searchMatchCase, personal.searchWholeWord, personal.searchRegex);
+		bRestoreSessionTabs = personal.restoreTabs;
+		lstrcpynW(startupSessionTabs, personal.sessionTabs, COUNTOF(startupSessionTabs));
 		webdavSettings = personal.webdav;
 	}
 	bShowToolbar = section.GetBool(L"ShowToolbar", true);
