@@ -14,6 +14,18 @@
     Ship factory configuration next to the executable as *-default, matching
     the zip layout. This keeps "Reset all settings" usable in a local build.
   -->
+  <ItemGroup>
+    <PersonalTheme Include="$(MSBuildThisFileDirectory)..\doc\Notepad4 DarkTheme.ini" />
+    <PersonalTheme Include="$(MSBuildThisFileDirectory)..\doc\Notepad4 Solarized Light.ini" />
+    <PersonalTheme Include="$(MSBuildThisFileDirectory)..\doc\Notepad4 Tango Warm Dark.ini" />
+    <PersonalTheme Include="$(MSBuildThisFileDirectory)..\doc\Notepad4 Gruvbox Dark.ini" />
+    <PersonalTheme Include="$(MSBuildThisFileDirectory)..\doc\Notepad4 Gruvbox Light.ini" />
+  </ItemGroup>
+
+  <Target Name="CopyPersonalThemes" AfterTargets="Build">
+    <Copy SourceFiles="@(PersonalTheme)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
+
   <Target Name="CopyPersonalDefaultConfig" AfterTargets="Build">
     <ItemGroup>
       <PersonalDefaultConfig Include="$(MSBuildThisFileDirectory)..\doc\*.ini" />

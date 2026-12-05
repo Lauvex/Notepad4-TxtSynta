@@ -787,16 +787,6 @@
   </ItemGroup>
   <Import Project="..\Personal.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <ItemGroup>
-    <PersonalTheme Include="..\..\doc\Notepad4 DarkTheme.ini" />
-    <PersonalTheme Include="..\..\doc\Notepad4 Solarized Light.ini" />
-    <PersonalTheme Include="..\..\doc\Notepad4 Tango Warm Dark.ini" />
-    <PersonalTheme Include="..\..\doc\Notepad4 Gruvbox Dark.ini" />
-    <PersonalTheme Include="..\..\doc\Notepad4 Gruvbox Light.ini" />
-  </ItemGroup>
-  <Target Name="CopyPersonalThemes" AfterTargets="Build">
-    <Copy SourceFiles="@(PersonalTheme)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
-  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>
