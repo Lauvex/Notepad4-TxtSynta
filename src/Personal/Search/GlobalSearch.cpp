@@ -69,6 +69,7 @@ bool g_searchMatchCase = false;
 bool g_searchWholeWord = false;
 bool g_searchRegex = false;
 std::vector<std::wstring> g_searchHistory;
+bool g_scopeMenu = true, g_scopeTabs = true, g_scopeText = true, g_scopeRecent = true;
 
 void ApplyDialogTheme(HWND dialog) noexcept {
 	const bool dark = StyleTheme_IsDark(np2StyleTheme);
@@ -529,12 +530,16 @@ void ShowSearchOptions(HWND owner, POINT point) {
 		g_searchRegex = ctx->useRegex;
 	} else if (selected == 4) {
 		ctx->scopeMenu = !ctx->scopeMenu;
+		g_scopeMenu = ctx->scopeMenu;
 	} else if (selected == 5) {
 		ctx->scopeTabs = !ctx->scopeTabs;
+		g_scopeTabs = ctx->scopeTabs;
 	} else if (selected == 6) {
 		ctx->scopeText = !ctx->scopeText;
+		g_scopeText = ctx->scopeText;
 	} else if (selected == 7) {
 		ctx->scopeRecent = !ctx->scopeRecent;
+		g_scopeRecent = ctx->scopeRecent;
 	} else if (selected >= 8 && selected < 8 + g_searchHistory.size() && searchWindow) {
 		SetDlgItemTextW(searchWindow, IDC_GLOBAL_QUERY, g_searchHistory[selected - 8].c_str());
 		Refresh(searchWindow, *ctx);
@@ -759,6 +764,14 @@ void GlobalSearch_SetHistory(LPCWSTR history) noexcept {
 	}
 }
 
+void GlobalSearch_SetScope(bool menu, bool tabs, bool text, bool recent) noexcept {
+	g_scopeMenu = menu; g_scopeTabs = tabs; g_scopeText = text; g_scopeRecent = recent;
+}
+
+void GlobalSearch_GetScope(bool &menu, bool &tabs, bool &text, bool &recent) noexcept {
+	menu = g_scopeMenu; tabs = g_scopeTabs; text = g_scopeText; recent = g_scopeRecent;
+}
+
 void GlobalSearch_GetHistory(LPWSTR history, int capacity) noexcept {
 	if (!history || capacity <= 0) return;
 	history[0] = 0;
@@ -798,6 +811,10 @@ void GlobalSearch_Show(HINSTANCE resources, HWND owner, const HMENU &menu,
 		delete context;
 		return;
 	}
+	context->scopeMenu = g_scopeMenu;
+	context->scopeTabs = g_scopeTabs;
+	context->scopeText = g_scopeText;
+	context->scopeRecent = g_scopeRecent;
 	searchContext = context;
 	RECT ownerRect{}, searchRect{};
 	GetWindowRect(owner, &ownerRect);

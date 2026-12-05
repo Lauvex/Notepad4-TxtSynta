@@ -33,6 +33,8 @@ void GlobalSearch_Show(HINSTANCE resources, HWND owner, const HMENU &menu,
 void GlobalSearch_SetOptions(bool matchCase, bool wholeWord, bool useRegex) noexcept;
 void GlobalSearch_SetHistory(LPCWSTR history) noexcept;
 void GlobalSearch_GetHistory(LPWSTR history, int capacity) noexcept;
+void GlobalSearch_SetScope(bool menu, bool tabs, bool text, bool recent) noexcept;
+void GlobalSearch_GetScope(bool &menu, bool &tabs, bool &text, bool &recent) noexcept;
 void GlobalSearch_GetOptions(bool &matchCase, bool &wholeWord, bool &useRegex) noexcept;
 bool GlobalSearch_HandleMessage(MSG *message) noexcept;
 void GlobalSearch_ApplyTheme() noexcept;

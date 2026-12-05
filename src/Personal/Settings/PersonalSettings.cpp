@@ -44,6 +44,10 @@ constexpr Entry entries[] = {
 	{L"RestoreTabs", Kind::Bool, offsetof(PersonalSettingsValues, restoreTabs), true, nullptr, 0},
 	{L"SessionTabs", Kind::String, offsetof(PersonalSettingsValues, sessionTabs), false, L"", 8192},
 	{L"SearchHistory", Kind::String, offsetof(PersonalSettingsValues, searchHistory), false, L"", 4096},
+	{L"SearchScopeMenu", Kind::Bool, offsetof(PersonalSettingsValues, searchScopeMenu), true, nullptr, 0},
+	{L"SearchScopeTabs", Kind::Bool, offsetof(PersonalSettingsValues, searchScopeTabs), true, nullptr, 0},
+	{L"SearchScopeText", Kind::Bool, offsetof(PersonalSettingsValues, searchScopeText), true, nullptr, 0},
+	{L"SearchScopeRecent", Kind::Bool, offsetof(PersonalSettingsValues, searchScopeRecent), true, nullptr, 0},
 };
 
 bool PersonalIniPath(LPCWSTR legacyIniPath, LPWSTR path, int capacity) noexcept {
