@@ -345,6 +345,7 @@ static void Settings_ApplyTheme(HWND dialog) {
 	RedrawWindow(dialog, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
+constexpr UINT SettingsSearchTimer = 1;
 constexpr int SettingsCombo = 1001;
 
 static void Settings_ScrollTo(HWND form, int position) {
@@ -654,10 +655,10 @@ static void Settings_Layout(HWND dialog) noexcept {
 	const int clientWidth = static_cast<int>(client.right);
 	const int clientHeight = static_cast<int>(client.bottom);
 	const UINT dpi = GetWindowDPI(dialog);
-	const int pad = MulDiv(8, dpi, USER_DEFAULT_SCREEN_DPI);
-	const int gap = MulDiv(6, dpi, USER_DEFAULT_SCREEN_DPI);
-	const int row = MulDiv(18, dpi, USER_DEFAULT_SCREEN_DPI);
-	const int buttonHeight = MulDiv(17, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int pad = MulDiv(10, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int gap = MulDiv(8, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int row = MulDiv(20, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int buttonHeight = MulDiv(20, dpi, USER_DEFAULT_SCREEN_DPI);
 	const HWND label = GetDlgItem(dialog, IDC_SETTINGS_QUERY_LABEL);
 	const HWND query = GetDlgItem(dialog, IDC_SETTINGS_QUERY);
 	const HWND tree = GetDlgItem(dialog, IDC_SETTINGS_TREE);
@@ -673,9 +674,9 @@ static void Settings_Layout(HWND dialog) noexcept {
 		std::max(MulDiv(120, dpi, USER_DEFAULT_SCREEN_DPI), clientWidth - queryX - pad), row, flags);
 
 	const int buttonY = std::max(pad + row + gap, clientHeight - pad - buttonHeight);
-	const int resetWidth = MulDiv(110, dpi, USER_DEFAULT_SCREEN_DPI);
-	const int categoryWidth = MulDiv(150, dpi, USER_DEFAULT_SCREEN_DPI);
-	const int closeWidth = MulDiv(70, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int resetWidth = MulDiv(130, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int categoryWidth = MulDiv(180, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int closeWidth = MulDiv(80, dpi, USER_DEFAULT_SCREEN_DPI);
 	SetWindowPos(GetDlgItem(dialog, IDC_RESET_ALL), nullptr, pad, buttonY, resetWidth, buttonHeight, flags);
 	SetWindowPos(GetDlgItem(dialog, IDC_SETTINGS_RESET_CATEGORY), nullptr,
 		pad + resetWidth + gap, buttonY, categoryWidth, buttonHeight, flags);
@@ -706,6 +707,11 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 		info->ptMinTrackSize.y = MulDiv(300, dpi, USER_DEFAULT_SCREEN_DPI);
 		return TRUE;
 	}
+	if (message == WM_TIMER && wParam == SettingsSearchTimer) {
+		KillTimer(dialog, SettingsSearchTimer);
+		Settings_Fill(dialog);
+		return TRUE;
+	}
 	if (message == WM_SIZE) {
 		if (wParam != SIZE_MINIMIZED && GetWindowLongPtrW(dialog, DWLP_USER)) {
 			Settings_Layout(dialog);
@@ -716,6 +722,8 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 	if (message == WM_INITDIALOG) {
 		ResizeSettingsSearch(dialog);
 		const bool cn = Settings_IsChinese();
+		SendMessageW(GetDlgItem(dialog, IDC_SETTINGS_QUERY), EM_SETCUEBANNER, TRUE,
+			reinterpret_cast<LPARAM>(cn ? L"搜索设置…" : L"Search settings…"));
 		const HWND form = GetDlgItem(dialog, IDC_SETTINGS_FORM);
 		SetWindowLongPtrW(form, GWL_EXSTYLE, GetWindowLongPtrW(form, GWL_EXSTYLE) | WS_EX_CONTROLPARENT);
 		SetWindowSubclass(form, Settings_FormProc, 0, 0);
@@ -734,6 +742,7 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 		return FALSE;
 	}
 	if (message == WM_NCDESTROY) {
+		KillTimer(dialog, SettingsSearchTimer);
 		if (const auto menu = reinterpret_cast<HMENU>(GetWindowLongPtrW(dialog, DWLP_USER))) DestroyMenu(menu);
 		settingsWindow = nullptr;
 		return FALSE;
@@ -763,7 +772,7 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 	if (message != WM_COMMAND) return FALSE;
 	const UINT control = LOWORD(wParam);
 	if (control == IDC_SETTINGS_QUERY && HIWORD(wParam) == EN_CHANGE) {
-		Settings_Fill(dialog);
+		SetTimer(dialog, SettingsSearchTimer, 120, nullptr);
 		return TRUE;
 	}
 	const bool cn = Settings_IsChinese();
