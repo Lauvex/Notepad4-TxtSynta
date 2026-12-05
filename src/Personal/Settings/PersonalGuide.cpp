@@ -119,15 +119,7 @@ GuideText BuildGuide(bool chinese) {
 
 void FormatGuide(HWND dialog, HWND edit, const GuideText &guide) {
 	const auto colors = PersonalTheme_DialogColors();
-	SendMessageW(edit, WM_SETFONT, SendMessageW(dialog, WM_GETFONT, 0, 0), TRUE);
 	SendMessageW(edit, EM_SETBKGNDCOLOR, 0, colors.field);
-	RECT client{};
-	GetClientRect(edit, &client);
-	const HDC dc = GetDC(edit);
-	const int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : USER_DEFAULT_SCREEN_DPI;
-	if (dc) ReleaseDC(edit, dc);
-	const LONG wrapWidth = MulDiv(std::max(1L, client.right - 4), 1440, dpi);
-	SendMessageW(edit, EM_SETTARGETDEVICE, 0, wrapWidth);
 	SetWindowTextW(edit, guide.body.c_str());
 
 	CHARFORMAT2W base{sizeof(base)};
@@ -144,6 +136,7 @@ void FormatGuide(HWND dialog, HWND edit, const GuideText &guide) {
 	}
 	SendMessageW(edit, EM_SETSEL, 0, 0);
 	SendMessageW(edit, EM_SCROLLCARET, 0, 0);
+	SendMessageW(edit, WM_SETFONT, SendMessageW(dialog, WM_GETFONT, 0, 0), TRUE);
 }
 
 INT_PTR CALLBACK PersonalGuideProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
