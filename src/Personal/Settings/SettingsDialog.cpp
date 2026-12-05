@@ -16,6 +16,7 @@
 #include "Helpers.h"
 #include "DarkMode.h"
 #include "Notepad4.h"
+#include "Edit.h"
 #include "Personal/Settings/MenuLayout.h"
 #include "Personal/Storage/PersonalStorage.h"
 #include "Personal/Theme/PersonalThemes.h"
@@ -24,6 +25,9 @@
 #include "resource.h"
 
 extern LANGID uiLanguage;
+extern DWORD dwAutoSavePeriod;
+extern int iLongLinesLimitG;
+extern int iAutoSaveOption;
 
 static HWND settingsWindow;
 // The main window owns this handle and may replace it while the dialog is open.
@@ -598,13 +602,28 @@ static void Settings_AddRows(SettingsForm &layout, HMENU menu, LPCWSTR query, LP
 		}
 		layout.height += layout.rowHeight;
 		++layout.rows;
+		LPCWSTR numberLabel = nullptr;
+		int numberValue = 0;
+		int numberId = 0;
 		if (command == IDM_VIEW_TABSETTINGS) {
+			numberLabel = layout.chinese ? L"制表符宽度" : L"Tab width";
+			numberValue = SciCall_GetTabWidth();
+			numberId = IDC_SETTINGS_TAB_WIDTH;
+		} else if (command == IDM_SET_FILE_AUTOSAVE) {
+			numberLabel = layout.chinese ? L"自动保存间隔（秒）" : L"Auto save interval (seconds)";
+			numberValue = static_cast<int>(dwAutoSavePeriod / 1000);
+			numberId = IDC_SETTINGS_AUTOSAVE_PERIOD;
+		} else if (command == IDM_VIEW_LONGLINESETTINGS) {
+			numberLabel = layout.chinese ? L"长行列数" : L"Long line column";
+			numberValue = fvCurFile.iLongLinesLimit;
+			numberId = IDC_SETTINGS_LONGLINE_LIMIT;
+		}
+		if (numberLabel) {
 			const int labelWidth = controlWidth / 3;
-			layout.Add(WC_STATICW, layout.chinese ? L"制表符宽度" : L"Tab width", SS_CENTERIMAGE,
-				0, layout.padding, labelWidth, layout.rowHeight);
-			WCHAR widthText[16]{};
-			swprintf_s(widthText, L"%d", SciCall_GetTabWidth());
-			layout.Add(WC_EDITW, widthText, WS_TABSTOP | ES_NUMBER, IDC_SETTINGS_TAB_WIDTH,
+			layout.Add(WC_STATICW, numberLabel, SS_CENTERIMAGE, 0, layout.padding, labelWidth, layout.rowHeight);
+			WCHAR numberText[16]{};
+			swprintf_s(numberText, L"%d", numberValue);
+			layout.Add(WC_EDITW, numberText, WS_TABSTOP | ES_NUMBER, numberId,
 				layout.padding + labelWidth, controlWidth - labelWidth, layout.rowHeight);
 			layout.height += layout.rowHeight + layout.padding;
 		}
@@ -890,6 +909,26 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 		BOOL valid = FALSE;
 		const UINT width = GetDlgItemInt(dialog, IDC_SETTINGS_TAB_WIDTH, &valid, FALSE);
 		if (valid && width >= 1 && width <= 256) SciCall_SetTabWidth(static_cast<int>(width));
+		Settings_Refresh(dialog);
+		return TRUE;
+	}
+	if (control == IDC_SETTINGS_AUTOSAVE_PERIOD && HIWORD(wParam) == EN_KILLFOCUS) {
+		BOOL valid = FALSE;
+		const UINT seconds = GetDlgItemInt(dialog, IDC_SETTINGS_AUTOSAVE_PERIOD, &valid, FALSE);
+		if (valid && seconds >= 1 && seconds <= 3600) {
+			dwAutoSavePeriod = seconds * 1000;
+			if (iAutoSaveOption & AutoSaveOption_Periodic) AutoSave_Start(true);
+		}
+		Settings_Refresh(dialog);
+		return TRUE;
+	}
+	if (control == IDC_SETTINGS_LONGLINE_LIMIT && HIWORD(wParam) == EN_KILLFOCUS) {
+		BOOL valid = FALSE;
+		const UINT limit = GetDlgItemInt(dialog, IDC_SETTINGS_LONGLINE_LIMIT, &valid, FALSE);
+		if (valid && limit <= NP2_LONG_LINE_LIMIT) {
+			iLongLinesLimitG = fvCurFile.iLongLinesLimit = static_cast<int>(limit);
+			SciCall_SetEdgeColumn(static_cast<int>(limit));
+		}
 		Settings_Refresh(dialog);
 		return TRUE;
 	}
