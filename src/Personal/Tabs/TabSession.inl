@@ -486,13 +486,21 @@ static void Tabs_Disable() noexcept {
 static void PersonalSettings_SaveTabSession(PersonalSettingsValues &values) noexcept {
 	values.sessionTabs[0] = 0;
 	if (!tabsReady) return;
-	std::wstring session = std::to_wstring(activeTabIndex);
+	// Untitled tabs are not persisted. Store the active index among the saved
+	// paths instead of the full tab index, otherwise a leading untitled tab
+	// shifts the restored active tab.
+	int savedActive = 0;
+	int savedCount = 0;
+	std::wstring session;
 	for (size_t index = 0; index < documentTabs.size(); ++index) {
 		LPCWSTR path = index == activeTabIndex ? szCurFile : documentTabs[index].path;
 		if (path && *path) {
+			if (index == activeTabIndex) savedActive = savedCount;
 			session += L'|';
 			session += path;
+			++savedCount;
 		}
 	}
+	session = std::to_wstring(savedActive) + session;
 	wcsncpy_s(values.sessionTabs, session.c_str(), _TRUNCATE);
 }
