@@ -1446,15 +1446,6 @@ COLORREF DiffAccent(ArchiveDiffState state, bool dark) noexcept {
 	}
 }
 
-LPCWSTR ShortDiffStatus(ArchiveDiffState state) noexcept {
-	switch (state) {
-	case ArchiveDiffState::Changed: return LocalText(L"Changed", L"修改");
-	case ArchiveDiffState::New: return LocalText(L"New", L"新增");
-	case ArchiveDiffState::Unreadable: return LocalText(L"Unreadable", L"无法读取");
-	default: return LocalText(L"Same", L"相同");
-	}
-}
-
 void SetDiffRichText(HWND dialog, ArchiveDiffContext &context, const std::wstring &text) {
 	const HWND edit = GetDlgItem(dialog, IDC_DIFF_TEXT);
 	if (!edit) return;
@@ -1465,16 +1456,12 @@ void SetDiffRichText(HWND dialog, ArchiveDiffContext &context, const std::wstrin
 	SetWindowTextW(edit, text.c_str());
 
 	CHARFORMAT2W base{sizeof(base)};
-	base.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR;
-	base.yHeight = 180;
+	base.dwMask = CFM_COLOR;
 	base.crTextColor = colors.text;
-	lstrcpynW(base.szFaceName, L"Consolas", COUNTOF(base.szFaceName));
 	SendMessageW(edit, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&base));
 
 	const COLORREF addText = dark ? RGB(150, 225, 165) : RGB(20, 110, 40);
-	const COLORREF addBack = dark ? RGB(30, 48, 34) : RGB(232, 246, 234);
 	const COLORREF delText = dark ? RGB(240, 150, 155) : RGB(150, 30, 40);
-	const COLORREF delBack = dark ? RGB(56, 32, 34) : RGB(253, 235, 236);
 	const COLORREF headerText = Chrome_MixColor(colors.text, colors.field, dark ? 30 : 20);
 	const COLORREF numberText = Chrome_MixColor(colors.text, colors.field, 48);
 	size_t position = 0;
@@ -1491,13 +1478,11 @@ void SetDiffRichText(HWND dialog, ArchiveDiffContext &context, const std::wstrin
 		const bool title = lineIndex < 2;
 		const bool header = lineIndex == 3;
 		const COLORREF lineText = addition ? addText : deletion ? delText : header ? headerText : colors.text;
-		const COLORREF lineBack = addition ? addBack : deletion ? delBack : colors.field;
 		if (title || header) {
 			CHARFORMAT2W format{sizeof(format)};
-			format.dwMask = CFM_COLOR | CFM_BACKCOLOR | CFM_BOLD;
+			format.dwMask = CFM_COLOR | CFM_BOLD;
 			format.dwEffects = CFE_BOLD;
 			format.crTextColor = lineText;
-			format.crBackColor = lineBack;
 			SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(position), static_cast<LPARAM>(end));
 			SendMessageW(edit, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&format));
 		} else if (position < contentEnd) {
@@ -1505,18 +1490,16 @@ void SetDiffRichText(HWND dialog, ArchiveDiffContext &context, const std::wstrin
 			prefixEnd = prefixEnd == std::wstring::npos || prefixEnd + 3 > end ? position : prefixEnd + 3;
 			if (prefixEnd > position) {
 				CHARFORMAT2W prefix{sizeof(prefix)};
-				prefix.dwMask = CFM_COLOR | CFM_BACKCOLOR;
+				prefix.dwMask = CFM_COLOR;
 				prefix.crTextColor = numberText;
-				prefix.crBackColor = lineBack;
 				SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(position), static_cast<LPARAM>(prefixEnd));
 				SendMessageW(edit, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&prefix));
 			}
 			if (prefixEnd < end) {
 				CHARFORMAT2W content{sizeof(content)};
-				content.dwMask = CFM_COLOR | CFM_BACKCOLOR | CFM_BOLD;
+				content.dwMask = CFM_COLOR | CFM_BOLD;
 				content.dwEffects = (addition || deletion) ? CFE_BOLD : 0;
 				content.crTextColor = lineText;
-				content.crBackColor = lineBack;
 				SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(prefixEnd), static_cast<LPARAM>(end));
 				SendMessageW(edit, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&content));
 			}
@@ -1555,17 +1538,8 @@ void DrawArchiveDiffItem(const DRAWITEMSTRUCT &item, const ArchiveDiffContext &c
 	SendMessageW(item.hwndItem, LB_GETTEXT, item.itemID, reinterpret_cast<LPARAM>(label));
 	SetBkMode(item.hDC, TRANSPARENT);
 	HGDIOBJ oldFont = SelectObject(item.hDC, reinterpret_cast<HFONT>(SendMessageW(item.hwndItem, WM_GETFONT, 0, 0)));
-	const auto &entry = context.entries[item.itemID];
-	const LPCWSTR status = ShortDiffStatus(entry.state);
-	SIZE statusSize{};
-	GetTextExtentPoint32W(item.hDC, status, lstrlenW(status), &statusSize);
-	RECT statusRect = row;
-	statusRect.left = std::max(row.left, row.right - statusSize.cx);
-	row.right = std::max(row.left, statusRect.left - MulDiv(8, GetWindowDPI(item.hwndItem), USER_DEFAULT_SCREEN_DPI));
 	SetTextColor(item.hDC, selected && !dark ? GetSysColor(COLOR_HIGHLIGHTTEXT) : colors.text);
 	DrawTextW(item.hDC, label, -1, &row, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-	SetTextColor(item.hDC, DiffAccent(entry.state, dark));
-	DrawTextW(item.hDC, status, -1, &statusRect, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
 	SelectObject(item.hDC, oldFont);
 }
 
@@ -1658,6 +1632,7 @@ INT_PTR CALLBACK ArchiveDiffDlgProc(HWND dialog, UINT message, WPARAM wParam, LP
 		SendDlgItemMessageW(dialog, IDC_DIFF_TEXT, EM_EXLIMITTEXT, 0, 2 * 1024 * 1024);
 		const LRESULT dialogFont = SendMessageW(dialog, WM_GETFONT, 0, 0);
 		SendDlgItemMessageW(dialog, IDC_DIFF_FILES, WM_SETFONT, static_cast<WPARAM>(dialogFont), TRUE);
+		SendDlgItemMessageW(dialog, IDC_DIFF_TEXT, WM_SETFONT, static_cast<WPARAM>(dialogFont), TRUE);
 		if (!LoadArchiveDiffEntries(*context)) {
 			SetDlgItemTextW(dialog, IDC_DIFF_STATUS, context->error.c_str());
 			EnableWindow(GetDlgItem(dialog, IDC_DIFF_FILES), FALSE);
