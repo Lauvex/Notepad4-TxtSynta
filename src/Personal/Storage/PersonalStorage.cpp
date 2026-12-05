@@ -1230,6 +1230,44 @@ void ShowVersionDetails(HWND dialog, ConfigManagerContext &context, int index) {
 	SetDlgItemTextW(dialog, IDC_CONFIG_HISTORY_STATUS, *status ? status : label);
 }
 
+void ShowArchivePreview(HWND dialog, ConfigManagerContext &context, int index) {
+	if (index < 0 || static_cast<size_t>(index) >= context.versions.size()) return;
+	if (IsCloudHistory(dialog)) {
+		ShowCenteredMessageBox(dialog, LocalText(L"Download the WebDAV version to preview its files.",
+			L"请先下载 WebDAV 版本后再预览内容。"), LocalText(L"Preview Backup", L"预览备份"), MB_OK | MB_ICONINFORMATION);
+		return;
+	}
+	WCHAR folder[MAX_PATH]{}, path[MAX_PATH]{};
+	if (!PersonalStorage_GetDataFolder(folder, BackupFolder, false)
+		|| !PathCombineW(path, folder, context.versions[static_cast<size_t>(index)].c_str())) return;
+	std::vector<unsigned char> archive;
+	if (!ReadAllBytes(path, archive, MaxConfigArchiveSize) || archive.size() < 12
+		|| std::memcmp(archive.data(), ConfigArchiveMagic, sizeof(ConfigArchiveMagic)) != 0) {
+		ShowCenteredMessageBox(dialog, LocalText(L"Not a valid settings archive.", L"不是有效的设置归档。"),
+			LocalText(L"Preview Backup", L"预览备份"), MB_OK | MB_ICONERROR);
+		return;
+	}
+	const auto getU32 = [&](size_t offset) noexcept {
+		return static_cast<uint32_t>(archive[offset]) | (static_cast<uint32_t>(archive[offset + 1]) << 8)
+			| (static_cast<uint32_t>(archive[offset + 2]) << 16) | (static_cast<uint32_t>(archive[offset + 3]) << 24);
+	};
+	const uint32_t count = getU32(8);
+	size_t offset = 12;
+	std::wstring preview;
+	for (uint32_t i = 0; i < count && offset + 12 <= archive.size(); ++i) {
+		const uint32_t fileIndex = getU32(offset);
+		const uint32_t length = getU32(offset + 4);
+		offset += 12;
+		if (offset + length > archive.size()) break;
+		const LPCWSTR name = fileIndex < std::size(ConfigFileNames) ? ConfigFileNames[fileIndex] : L"(unknown)";
+		WCHAR line[256]{};
+		swprintf_s(line, L"%s  ·  %.1f KB\n", name, static_cast<double>(length) / 1024.0);
+		preview += line;
+		offset += length;
+	}
+	ShowCenteredMessageBox(dialog, preview.c_str(), LocalText(L"Archive Contents", L"归档内容"), MB_OK | MB_ICONINFORMATION);
+}
+
 void DeleteSelectedVersion(HWND dialog, ConfigManagerContext &context) {
 	const HWND list = GetDlgItem(dialog, IDC_CONFIG_VERSIONS);
 	const int index = ListBox_GetCurSel(list);
@@ -1453,11 +1491,17 @@ INT_PTR CALLBACK ConfigManagerDialogProc(HWND dialog, UINT message, WPARAM wPara
 		swprintf_s(label, LocalText(L"Keep only the newest %d versions", L"只保留最近 %d 个版本"),
 			context.limit);
 		AppendMenuW(menu, MF_STRING, 1, label);
+		AppendMenuW(menu, MF_STRING, 2, LocalText(L"Preview archive contents", L"预览归档内容"));
 		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
 		if (point.x == -1 && point.y == -1) GetCursorPos(&point);
 		const UINT selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
 			point.x, point.y, 0, dialog, nullptr);
 		DestroyMenu(menu);
+		if (selected == 2) {
+			const int index = ListBox_GetCurSel(GetDlgItem(dialog, IDC_CONFIG_VERSIONS));
+			if (index >= 0) ShowArchivePreview(dialog, context, index);
+			return TRUE;
+		}
 		if (selected == 1) {
 			if (ShowCenteredMessageBox(dialog, LocalText(L"Delete older backup versions according to the retention limit?",
 				L"按保留数量删除较旧的备份版本？"), LocalText(L"Clean Up Backups", L"清理备份"),
