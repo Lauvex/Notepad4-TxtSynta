@@ -68,6 +68,7 @@ SearchContext *searchContext = nullptr;
 bool g_searchMatchCase = false;
 bool g_searchWholeWord = false;
 bool g_searchRegex = false;
+std::vector<std::wstring> g_searchHistory;
 
 void ApplyDialogTheme(HWND dialog) noexcept {
 	const bool dark = StyleTheme_IsDark(np2StyleTheme);
@@ -474,6 +475,15 @@ void ActivateSelection(HWND hwnd, SearchContext &ctx) {
 	}
 	const size_t index = static_cast<size_t>(item.lParam - 1);
 	if (index < ctx.entries.size()) {
+		WCHAR query[256]{};
+		GetDlgItemTextW(hwnd, IDC_GLOBAL_QUERY, query, COUNTOF(query));
+		if (*query) {
+			const std::wstring text = query;
+			auto found = std::find(g_searchHistory.begin(), g_searchHistory.end(), text);
+			if (found != g_searchHistory.end()) g_searchHistory.erase(found);
+			g_searchHistory.insert(g_searchHistory.begin(), text);
+			if (g_searchHistory.size() > 10) g_searchHistory.resize(10);
+		}
 		ctx.pendingAction = ctx.entries[index].result;
 		if (!PostMessageW(hwnd, ExecuteSearchResult, 0, 0)) ctx.pendingAction.reset();
 	}
@@ -499,6 +509,12 @@ void ShowSearchOptions(HWND owner, POINT point) {
 		ctx->chinese ? L"搜索当前文档内容" : L"Search current document");
 	AppendMenuW(menu, MF_STRING | (ctx->scopeRecent ? MF_CHECKED : 0), 7,
 		ctx->chinese ? L"搜索最近文件" : L"Search recent files");
+	if (!g_searchHistory.empty()) {
+		AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+		for (size_t i = 0; i < g_searchHistory.size(); ++i) {
+			AppendMenuW(menu, MF_STRING, static_cast<UINT>(8 + i), g_searchHistory[i].c_str());
+		}
+	}
 	const UINT selected = TrackPopupMenu(menu,
 		TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, point.x, point.y, 0, owner, nullptr);
 	DestroyMenu(menu);
@@ -519,6 +535,10 @@ void ShowSearchOptions(HWND owner, POINT point) {
 		ctx->scopeText = !ctx->scopeText;
 	} else if (selected == 7) {
 		ctx->scopeRecent = !ctx->scopeRecent;
+	} else if (selected >= 8 && selected < 8 + g_searchHistory.size() && searchWindow) {
+		SetDlgItemTextW(searchWindow, IDC_GLOBAL_QUERY, g_searchHistory[selected - 8].c_str());
+		Refresh(searchWindow, *ctx);
+		return;
 	} else {
 		return;
 	}
