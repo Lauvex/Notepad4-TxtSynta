@@ -19,7 +19,7 @@ Launch the app from Explorer (not an elevated shell) and open each window:
 | `40824` | All Settings | 229 query |
 | `40822` | Backup and Restore | 234 version list |
 | `40910` | Manage Themes | theme editor |
-| `40827` | Keyboard Shortcuts | 201 query |
+| `40827` | Keyboard Shortcuts | 232 query |
 | `40815` | Global Search | 201 query |
 
 Last result: all six windows open with the expected controls.
@@ -34,8 +34,12 @@ Last result: all six windows open with the expected controls.
 - Backup: version size, archive file count, preview shows `New` / `Changed`
   (with line counts) / `Unchanged`.
 - Tabs: middle-click close, `Ctrl+Shift+T`, context menu, restart restores tabs.
-- Menus: grouped-menu and tabs switches keep the dropdown open.
-- Search: scope, history, regex options and title result count.
+- Menus: grouped-menu and tabs switches keep the dropdown open; the change is
+  applied after the dropdown closes, and is not lost if the menu is dismissed.
+- Search: scope, history, regex options and title result count. A query with
+  `|` or `\` must survive a restart through the escaped `SearchHistory` value.
+- WebDAV: a connection test against an unreachable URL must return an error
+  (it may take the network timeout) instead of crashing the process.
 
 ## Known limits
 

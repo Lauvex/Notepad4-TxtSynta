@@ -26,10 +26,6 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <uxtheme.h>
-#include <algorithm>
-#include <map>
-#include <span>
-#include <vector>
 #include "config.h"
 #include "SciCall.h"
 #include "Helpers.h"
@@ -116,6 +112,7 @@ int MsgBox(UINT uType, UINT uIdMsg, ...) noexcept {
 		uType |= MB_RTLREADING;
 	}
 
+	// Personal: center message boxes on the dialog that owns the command.
 	HWND hwnd = Dialog_CommandParent(GetMsgBoxParent());
 	DialogHook_Start(DialogRefData_MessageBox);
 	const int result = MessageBoxEx(hwnd, szText, szTitle, uType, lang);
@@ -160,8 +157,6 @@ void DisplayCmdLineHelp(HWND hwnd) noexcept {
 	DialogHook_Stop();
 }
 
-
-
 void OpenHelpLink(HWND hwnd, int cmd) noexcept {
 	LPCWSTR link = nullptr;
 	switch (cmd) {
@@ -181,6 +176,7 @@ void OpenHelpLink(HWND hwnd, int cmd) noexcept {
 	case IDM_HELP_PROJECT_HOME:
 		link = VERSION_NEWPAGE_DISPLAY;
 		break;
+	// Personal: fork project home entry.
 	case IDM_HELP_PERSONAL_PROJECT_HOME:
 		link = HELP_LINK_PERSONAL_PROJECT_HOME;
 		break;

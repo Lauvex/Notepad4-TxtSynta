@@ -10,7 +10,7 @@
 | 主题和自定义配色 | `src/Personal/Theme/PersonalThemes.*`、`src/Personal/Theme/ThemeEditor.*`、`res/themes/` | `Styles.cpp` 加载主题和语法样式，主窗口负责界面重绘。保留主题 ID、三个自定义文件名、旧配色迁移和实时预览。 |
 | 菜单与设置 | `src/Personal/Settings/MenuLayout.*`、`SettingsDialog.*`、`PersonalSettings.*`、`src/Personal/Resources/` | 个人设置统一走 `Config/Personal.ini` 的 schema（`Version`、整数/布尔/字符串）；官方 `[Settings]`/`[Settings2]` 不再承载个人键。设置窗口可缩放、搜索带计数、重置全部会同时重置 `Personal.ini`。 |
 | 全局搜索 | `src/Personal/Search/GlobalSearch.*` | 主窗口提供命令、最近文件、现有标签及正文索引，回归搜索结果跳转和快捷键。 |
-| 快捷键、编码入口与帮助 | `Dialogs.cpp`、`Notepad4.cpp`、语言资源 | 回归快捷键汇总搜索、状态栏编码选择及个人版帮助入口。独立逻辑随所属模块迁移。 |
+| 快捷键、编码入口与帮助 | `src/Personal/Settings/KeyboardShortcuts.cpp`、`Notepad4.cpp`、语言资源 | `Dialogs.cpp` 只保留个人帮助链接和消息框父窗口钩子。回归快捷键汇总搜索、状态栏编码选择及个人版帮助入口。 |
 | 本地备份与 WebDAV | `src/Personal/Storage/PersonalStorage.*` | 数据目录、备份配置、Windows 凭据及恢复回调。归档索引保持兼容：`SyntaxConfigs` 为 20，`Personal.ini` 追加为 21；工厂重置只要求 `Notepad4.ini-default`，其余默认文件可缺省。 |
 | matepath | `matepath/src/` | 继续接入统一配置目录，保持独立构建和执行。 |
 | 构建与发布 | `build/`、`locale/`、`tools/`、`.github/workflows/` | 个人源文件由 `Personal.props` 通配；构建把 `doc/*.ini` 复制为输出目录的 `*-default`；`.gitattributes` 让 rc 以 CRLF 字节原样存储；`scripts/check-upstream-drift.ps1` 核对分支策略与共享文件偏离。 |

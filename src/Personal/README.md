@@ -21,9 +21,15 @@ contain small integration hooks marked with `// Personal:`.
 - `src/Notepad4.rc` and `locale/zh-Hans/Notepad4.rc` include the personal
   resource scripts.
 - `src/resource.h` includes `Personal/Resources/Personal_res.h`.
-- `src/Styles.cpp` still contains personal theme initialization/default-style
-  code; this is the largest remaining structural exception.
-- `src/Dialogs.cpp` still contains personal keyboard-shortcut/help dialogs.
+- `src/Styles.cpp` only includes the three Personal theme/syntax `.inl` modules
+  and keeps small font/color-picker hooks; the theme and palette logic lives in
+  `src/Personal/Theme/` and `src/Personal/Syntax/`.
+- `src/Dialogs.cpp` only keeps the personal help-link hook and the message-box
+  parent helper; the keyboard-shortcut overview lives in
+  `src/Personal/Settings/KeyboardShortcuts.cpp`.
+- `src/Notepad4.cpp` is the largest remaining integration (~1086 changed
+  lines): menu/chrome, tab routing and settings wiring. Long-term target: 600
+  lines or less; new personal logic belongs in `src/Personal/`.
 - `build/Personal.props` owns personal source globs, theme copies and default
   config copies; `Notepad4.vcxproj` only imports it.
 
@@ -44,15 +50,16 @@ The schema lives in `Settings/PersonalSettings.cpp`; defaults are applied by
 
 | Key | Type | Purpose |
 | --- | --- | --- |
-| `Tabs` / `TabsEnabled` | bool | Enable the tab workspace. |
-| `GlobalSearch` | bool | Enable Global Search. |
-| `MenuLayout` | bool | Group menus by function. |
+| `Version` | int | Schema version (currently `1`). |
+| `PersonalTabs` | bool | Enable the tab workspace. |
+| `PersonalSearch` | bool | Enable Global Search. |
+| `PersonalMenuLayout` | bool | Group menus by function. |
 | `BackupSettingsOnExit` | bool | Create a local backup on exit. |
 | `PersonalWebDAV` | bool | Enable WebDAV backup. |
 | `WebDAVURL` / `WebDAVUser` / `WebDAVProxy` | string | WebDAV endpoint, user and optional proxy. |
-| `GlobalSearchMatchCase` / `WholeWord` / `Regex` | bool | Search option defaults. |
-| `SearchScopeMenu/Tabs/Text/Recent` | bool | Search range defaults. |
-| `SearchHistory` | string | Recent queries, `|` separated. |
+| `GlobalSearchMatchCase` / `GlobalSearchWholeWord` / `GlobalSearchRegex` | bool | Search option defaults. |
+| `SearchScopeMenu` / `SearchScopeTabs` / `SearchScopeText` / `SearchScopeRecent` | bool | Search range defaults. |
+| `SearchHistory` | string | Recent queries, `\|` separated; `\|` and `\\` are escaped. |
 | `RestoreTabs` / `SessionTabs` | bool/string | Restore the previous tab session. |
 | `SettingsWidth` / `SettingsHeight` | int | Saved settings-window size at logical DPI. |
 | `PersonalGuideVersion` | int | First-run guide marker. |
