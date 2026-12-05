@@ -1247,16 +1247,6 @@ void ShowVersionDetails(HWND dialog, ConfigManagerContext &context, int index) {
 	SetDlgItemTextW(dialog, IDC_CONFIG_HISTORY_STATUS, *status ? status : label);
 }
 
-size_t CountTextLines(const unsigned char *data, size_t length) noexcept {
-	if (!data || !length) return 0;
-	size_t lines = 1;
-	for (size_t i = 0; i < length; ++i) {
-		if (data[i] == '\n') ++lines;
-	}
-	if (data[length - 1] == '\n') --lines;
-	return lines;
-}
-
 constexpr size_t MaxDiffLines = 2000;
 constexpr size_t MaxDiffBytes = 512 * 1024;
 constexpr size_t MaxDiffOutputLines = 2000;
