@@ -31,10 +31,7 @@ Last result: all six windows open with the expected controls.
   invalid values.
 - WebDAV: URL presets, password show/hide, optional proxy field, inline test
   status.
-- Backup: version size, archive file count; double-click a version (or use
-  Preview) to open the line-level diff. Text files show `+` / `-` lines and
-  line numbers, binary syntax bundles show a binary notice, and large files
-  fall back to a line-count summary.
+- Backup: version size and archive file count.
 - Tabs: middle-click close, `Ctrl+Shift+T`, context menu, restart restores tabs.
 - Menus: grouped-menu and tabs switches keep the dropdown open; the change is
   applied after the dropdown closes, and is not lost if the menu is dismissed.
