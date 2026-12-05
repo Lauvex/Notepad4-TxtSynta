@@ -49,6 +49,7 @@ struct SearchContext {
 	bool chinese;
 	bool matchCase = false;
 	bool wholeWord = false;
+	bool useRegex = false;
 	bool updating = false;
 	bool queryChanged = false;
 	bool manuallySized = false;
@@ -62,6 +63,7 @@ HWND searchWindow = nullptr;
 SearchContext *searchContext = nullptr;
 bool g_searchMatchCase = false;
 bool g_searchWholeWord = false;
+bool g_searchRegex = false;
 
 void ApplyDialogTheme(HWND dialog) noexcept {
 	const bool dark = StyleTheme_IsDark(np2StyleTheme);
@@ -88,6 +90,7 @@ int FindFlags(const SearchContext &ctx) noexcept {
 	int flags = 0;
 	if (ctx.matchCase) flags |= SCFIND_MATCHCASE;
 	if (ctx.wholeWord) flags |= SCFIND_WHOLEWORD;
+	if (ctx.useRegex) flags |= SCFIND_REGEXP;
 	return flags;
 }
 
@@ -479,6 +482,8 @@ void ShowSearchOptions(HWND owner, POINT point) {
 		ctx->chinese ? L"区分大小写" : L"Match case");
 	AppendMenuW(menu, MF_STRING | (ctx->wholeWord ? MF_CHECKED : 0), 2,
 		ctx->chinese ? L"全词匹配" : L"Whole word");
+	AppendMenuW(menu, MF_STRING | (ctx->useRegex ? MF_CHECKED : 0), 3,
+		ctx->chinese ? L"正则表达式" : L"Regular expression");
 	const UINT selected = TrackPopupMenu(menu,
 		TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, point.x, point.y, 0, owner, nullptr);
 	DestroyMenu(menu);
@@ -488,6 +493,9 @@ void ShowSearchOptions(HWND owner, POINT point) {
 	} else if (selected == 2) {
 		ctx->wholeWord = !ctx->wholeWord;
 		g_searchWholeWord = ctx->wholeWord;
+	} else if (selected == 3) {
+		ctx->useRegex = !ctx->useRegex;
+		g_searchRegex = ctx->useRegex;
 	} else {
 		return;
 	}
@@ -677,18 +685,21 @@ INT_PTR CALLBACK SearchDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
 
 } // namespace
 
-void GlobalSearch_SetOptions(bool matchCase, bool wholeWord) noexcept {
+void GlobalSearch_SetOptions(bool matchCase, bool wholeWord, bool useRegex) noexcept {
 	g_searchMatchCase = matchCase;
 	g_searchWholeWord = wholeWord;
+	g_searchRegex = useRegex;
 	if (searchContext) {
 		searchContext->matchCase = matchCase;
 		searchContext->wholeWord = wholeWord;
+		searchContext->useRegex = useRegex;
 	}
 }
 
-void GlobalSearch_GetOptions(bool &matchCase, bool &wholeWord) noexcept {
+void GlobalSearch_GetOptions(bool &matchCase, bool &wholeWord, bool &useRegex) noexcept {
 	matchCase = g_searchMatchCase;
 	wholeWord = g_searchWholeWord;
+	useRegex = g_searchRegex;
 }
 
 void GlobalSearch_Show(HINSTANCE resources, HWND owner, const HMENU &menu,
@@ -712,6 +723,7 @@ void GlobalSearch_Show(HINSTANCE resources, HWND owner, const HMENU &menu,
 	}
 	context->matchCase = g_searchMatchCase;
 	context->wholeWord = g_searchWholeWord;
+	context->useRegex = g_searchRegex;
 	searchWindow = CreateThemedDialogParam(resources, MAKEINTRESOURCE(IDD_GLOBAL_SEARCH), owner,
 		SearchDialogProc, reinterpret_cast<LPARAM>(context));
 	if (!searchWindow) {

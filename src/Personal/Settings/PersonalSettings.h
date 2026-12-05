@@ -15,6 +15,7 @@ struct PersonalSettingsValues {
 	int guideVersion = 0;
 	bool searchMatchCase = false;
 	bool searchWholeWord = false;
+	bool searchRegex = false;
 	WebDAVSettings webdav{};
 };
 
