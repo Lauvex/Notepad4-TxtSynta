@@ -18,6 +18,7 @@ struct GlobalSearchResult {
 	GlobalSearchAction action = GlobalSearchAction::None;
 	UINT command = 0;
 	Sci_Position position = 0;
+	Sci_Position length = 0;
 	size_t tabIndex = 0;
 	HANDLE document = nullptr;
 	wchar_t path[MAX_PATH]{};

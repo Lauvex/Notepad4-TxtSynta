@@ -186,12 +186,24 @@ bool ReadAndValidateSettings(HWND dialog, WebDAVSettings &proposed) noexcept {
 	return true;
 }
 
+LRESULT CALLBACK WebDAVEditSubclass(HWND edit, UINT message, WPARAM wParam, LPARAM lParam,
+	UINT_PTR id, DWORD_PTR) noexcept {
+	if (message == WM_CONTEXTMENU) {
+		SendMessageW(GetParent(edit), WM_CONTEXTMENU, reinterpret_cast<WPARAM>(edit), lParam);
+		return 0;
+	}
+	if (message == WM_NCDESTROY) RemoveWindowSubclass(edit, WebDAVEditSubclass, id);
+	return DefSubclassProc(edit, message, wParam, lParam);
+}
+
 INT_PTR CALLBACK WebDAVDialogProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
 	if (message == WM_INITDIALOG) {
 		SetWindowLongPtrW(dialog, DWLP_USER, lParam);
 		const auto *settings = reinterpret_cast<const WebDAVSettings *>(lParam);
 		SetDlgItemTextW(dialog, IDC_WEBDAV_URL, settings->url);
 		SetDlgItemTextW(dialog, IDC_WEBDAV_USER, settings->user);
+		SetWindowSubclass(GetDlgItem(dialog, IDC_WEBDAV_URL), WebDAVEditSubclass, 1, 0);
+		SetWindowSubclass(GetDlgItem(dialog, IDC_WEBDAV_PASSWORD), WebDAVEditSubclass, 2, 0);
 		UpdateWebDAVCredentialStatus(dialog);
 		ApplyWebDAVDialogTheme(dialog);
 		CenterDlgInParent(dialog);

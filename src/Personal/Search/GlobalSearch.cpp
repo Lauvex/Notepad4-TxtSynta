@@ -287,6 +287,7 @@ void AddOpenTabs(SearchContext &ctx, HWND tree, const std::wstring &query) {
 					result.action = GlobalSearchAction::TabText;
 					result.tabIndex = index;
 					result.position = position;
+					result.length = find.chrgText.cpMax - position;
 					result.document = tab.document;
 					if (!branch) branch = AddNode(tree, root, tab.title.c_str(), 0);
 					AddResult(ctx, tree, branch, label, result);
@@ -336,6 +337,7 @@ void AddTextMatches(SearchContext &ctx, HWND tree, const std::wstring &query) {
 		GlobalSearchResult result;
 		result.action = GlobalSearchAction::TextPosition;
 		result.position = position;
+		result.length = find.chrgText.cpMax - position;
 		result.document = SciCall_GetDocPointer();
 		AddResult(ctx, tree, root, label, result);
 		start = find.chrgText.cpMax > position ? find.chrgText.cpMax : position + 1;

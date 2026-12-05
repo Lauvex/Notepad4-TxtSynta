@@ -4814,6 +4814,7 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 				case GlobalSearchAction::TextPosition:
 					if (SciCall_GetDocPointer() != result.document) break;
 					SciCall_GotoPos(result.position);
+					if (result.length > 0) SciCall_SetSel(result.position, result.position + result.length);
 					EditEnsureSelectionVisible();
 					break;
 				case GlobalSearchAction::TabText:
@@ -4830,6 +4831,7 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 					if (result.action == GlobalSearchAction::TabText
 						&& SciCall_GetDocPointer() == result.document) {
 						SciCall_GotoPos(result.position);
+						if (result.length > 0) SciCall_SetSel(result.position, result.position + result.length);
 						EditEnsureSelectionVisible();
 					}
 					break;
