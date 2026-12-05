@@ -4,16 +4,16 @@
 
 | 功能 | 二开归属 | 上游接入与兼容性核对 |
 | --- | --- | --- |
-| 多标签页 | `src/Personal/Tabs/` | `Notepad4.cpp` 的程序启动、文件加载与保存、关闭、窗口消息及尺寸计算。继续读取 `[Settings] PersonalTabs`。回归全局搜索跳转、自动保存和文件监视。 |
+| 多标签页 | `src/Personal/Tabs/`（`TabBarUi.*`、`TabSession.inl`） | `Notepad4.cpp` 只保留启动、文件加载/保存、关闭、窗口消息和尺寸钩子。开关读取 `Personal.ini` 的 `PersonalTabs`。会话层暂时通过 `TabSession.inl` 复用编辑器文件状态。回归全局搜索跳转、自动保存和文件监视。 |
 | TXT Syntax | `scintilla/lexers/LexTxtSyntax.cxx`、`src/EditLexers/stlTxtSyntax.cpp` | Scintilla 的语言声明及模块注册、编辑器扩展名和语言样式。回归默认 `.txt` 识别及切换官方纯文本。 |
 | 旧版自定义高亮配置兼容 | `src/Personal/Syntax/SyntaxConfig.*` | 保留旧版配置的读取和归档。已移除高亮管理器、编辑窗口和菜单入口。内置语言和 TXT Syntax 继续沿用原有入口。 |
 | 主题和自定义配色 | `src/Personal/Theme/PersonalThemes.*`、`src/Personal/Theme/ThemeEditor.*`、`res/themes/` | `Styles.cpp` 加载主题和语法样式，主窗口负责界面重绘。保留主题 ID、三个自定义文件名、旧配色迁移和实时预览。 |
-| 菜单与设置 | `src/Personal/Settings/MenuLayout.*`、`src/Personal/Settings/SettingsDialog.*` | 英文及简中资源、主窗口命令处理、设置载入和即时应用。保留 `PersonalMenuLayout` 默认和用户选择。 |
+| 菜单与设置 | `src/Personal/Settings/MenuLayout.*`、`SettingsDialog.*`、`PersonalSettings.*`、`src/Personal/Resources/` | 个人设置统一走 `Config/Personal.ini` 的 schema（`Version`、整数/布尔/字符串）；官方 `[Settings]`/`[Settings2]` 不再承载个人键。设置窗口可缩放、搜索带计数、重置全部会同时重置 `Personal.ini`。 |
 | 全局搜索 | `src/Personal/Search/GlobalSearch.*` | 主窗口提供命令、最近文件、现有标签及正文索引，回归搜索结果跳转和快捷键。 |
 | 快捷键、编码入口与帮助 | `Dialogs.cpp`、`Notepad4.cpp`、语言资源 | 回归快捷键汇总搜索、状态栏编码选择及个人版帮助入口。独立逻辑随所属模块迁移。 |
-| 本地备份与 WebDAV | `src/Personal/Storage/PersonalStorage.*` | 数据目录、备份配置、Windows 凭据及恢复回调。备份归档中已分配的文件索引保持兼容。 |
+| 本地备份与 WebDAV | `src/Personal/Storage/PersonalStorage.*` | 数据目录、备份配置、Windows 凭据及恢复回调。归档索引保持兼容：`SyntaxConfigs` 为 20，`Personal.ini` 追加为 21；工厂重置只要求 `Notepad4.ini-default`，其余默认文件可缺省。 |
 | matepath | `matepath/src/` | 继续接入统一配置目录，保持独立构建和执行。 |
-| 构建与发布 | `build/`、`locale/`、`tools/`、`.github/workflows/` | 同步维护 Visual Studio、CodeLite、MinGW、中文资源、随包主题和既有发布脚本。 |
+| 构建与发布 | `build/`、`locale/`、`tools/`、`.github/workflows/` | 个人源文件由 `Personal.props` 通配；构建把 `doc/*.ini` 复制为输出目录的 `*-default`；`.gitattributes` 让 rc 以 CRLF 字节原样存储；`scripts/check-upstream-drift.ps1` 核对分支策略与共享文件偏离。 |
 
 ## 语法高亮配置
 

@@ -26,20 +26,32 @@ git tag personal-v26.11rXXXX-1
 
 建议开启 `git config rerere.enabled true`，冲突解决会被记住。合并后用 `git range-diff` 对比个人补丁在新基线上的变化。
 
+## 自动检查
+
+发布或合并前运行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-upstream-drift.ps1
+```
+
+脚本会检查：当前不在 `main`、`main` 与 `personal/main` 一致、官方基线是当前分支的祖先、共享文件偏离量、`Personal.props`/资源 include 是否仍在、`upstream` 是否为 fetch-only。任何硬性失败返回非 0。
+
 ## 代码边界
 
 - 个人实现放在 `src/Personal/**`，官方文件只留入口级钩子，统一标记 `// Personal:`。
 - 官方文件中的 `// Personal:` 钩子清单见 [二开接入清单](doc/personal-integration-map.md)；新增钩子必须同步更新该文档。
 - 新个人源文件通过 [Personal.props](build/Personal.props) 的通配符自动加入工程，不再逐文件修改 `Notepad4.vcxproj`。
-- 个人资源与字符串后续放入 `src/Personal/Resources/`，官方 `.rc` 只保留一行 include；个人控件/命令 ID 使用保留段。
-- 个人设置写入 `Config/Personal.ini`，不混入官方 `[Settings]`（官方保存会整段替换该 section）。
+- 个人对话框、字符串、控件/命令 ID 在 `src/Personal/Resources/`；官方 `.rc` 只保留一行 include，`resource.h` 只保留一行个人头文件 include。
+- 个人设置写入 `Config/Personal.ini`（schema + `Version`），不混入官方 `[Settings]`/`[Settings2]`；构建会把 `doc/*.ini` 复制为输出目录的 `*-default`，供「重置全部」使用。
+- 标签栏绘制/交互在 `src/Personal/Tabs/TabBarUi.*`，标签会话控制器在 `TabSession.inl`；后者暂时共享 `Notepad4.cpp` 的文件状态，后续再决定是否引入显式 host。
+- rc 文件在 [.gitattributes](.gitattributes) 中按 `-text` 字节原样存储，避免 CRLF/LF 差异把 diff 放大。
 
 ## 共享文件偏离预算
 
-以官方基线 `46405bb8` 为参照，发布前检查：
+以官方基线 `46405bb8` 为参照，发布前用上面的脚本记录：
 
-- `src/Notepad4.cpp` 的个人偏离应逐步收敛到 300 行以内（当前主要是 `Tabs_*` 尚未迁出）。
-- 其他共享文件只允许钩子级改动；超过约 50 行的个人逻辑应迁入 `src/Personal/`。
+- `src/Notepad4.cpp` 是主要剩余偏离（当前约 +1033/−38）；长期目标收敛到 600 行以内，新增个人逻辑优先放 `src/Personal/`。
+- 其他共享文件只允许钩子级改动；`resource.h` 当前只剩一行 include，`Notepad4.rc` 只剩个人菜单/快捷键钩子。
 - 新增/删除官方文件必须记录在接入清单中。
 
 ## 回归清单
@@ -56,4 +68,4 @@ git tag personal-v26.11rXXXX-1
 
 | 日期 | 官方基线 | 个人默认分支 | 备注 |
 | --- | --- | --- | --- |
-| 2026-12-05 | `v26.10r6392`（`46405bb8`） | `personal/rebuild-v26.10r6392` | 当前基线；个人模块已迁入 `src/Personal/`，设置与资源结构待继续拆分 |
+| 2026-12-05 | `v26.10r6392`（`46405bb8`） | `personal/rebuild-v26.10r6392` | 当前基线；标签 UI/会话、个人资源、`Personal.ini` schema、设置窗口与默认配置产出已落地；`Notepad4.cpp` 仍有约 1071 行集成偏离 |
