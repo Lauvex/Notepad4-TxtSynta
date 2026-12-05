@@ -12,6 +12,7 @@ struct PersonalSettingsValues {
 	bool menuLayout = true;
 	bool backupOnExit = true;
 	bool webdavEnabled = true;
+	int guideVersion = 0;
 	WebDAVSettings webdav{};
 };
 

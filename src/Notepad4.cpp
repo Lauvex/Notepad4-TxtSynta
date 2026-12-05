@@ -92,6 +92,7 @@ static bool bPersonalTabs;
 static bool bPersonalSearch;
 static bool backupSettingsOnExit;
 static bool bPersonalWebDAV;
+static int personalGuideVersion;
 static WebDAVSettings webdavSettings;
 HWND	hDlgFindReplace = nullptr;
 HWND	hDlgWarnLineEnding = nullptr;
@@ -152,6 +153,7 @@ static void PersonalSettings_SaveCurrent() noexcept {
 	values.menuLayout = bPersonalMenuLayout;
 	values.backupOnExit = backupSettingsOnExit;
 	values.webdavEnabled = bPersonalWebDAV;
+	values.guideVersion = personalGuideVersion;
 	values.webdav = webdavSettings;
 	PersonalSettings_Save(szIniFile, values);
 }
@@ -731,6 +733,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 		bPersonalMenuLayout = personal.menuLayout;
 		backupSettingsOnExit = personal.backupOnExit;
 		bPersonalWebDAV = personal.webdavEnabled;
+		personalGuideVersion = personal.guideVersion;
 		webdavSettings = personal.webdav;
 	}
 	ParseCommandLine();
@@ -848,10 +851,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 	}
 	startupTabFiles.clear();
 	startupLock.Release();
-	if (IniGetInt(INI_SECTION_NAME_FLAGS, L"PersonalGuideVersion", 0) < 1) {
+	if (personalGuideVersion < 1) {
 		ShowPersonalGuide(hwndMain);
 		if (CreateIniFile(szIniFile)) {
-			IniSetInt(INI_SECTION_NAME_FLAGS, L"PersonalGuideVersion", 1);
+			personalGuideVersion = 1;
+			PersonalSettings_SaveCurrent();
 		}
 	}
 	hAccMain = LoadAccelerators(hInstance, MAKEINTRESOURCE(IDR_MAINWND));
@@ -6139,6 +6143,7 @@ void LoadSettings() noexcept {
 		bPersonalSearch = personal.search;
 		backupSettingsOnExit = personal.backupOnExit;
 		bPersonalWebDAV = personal.webdavEnabled;
+		personalGuideVersion = personal.guideVersion;
 		webdavSettings = personal.webdav;
 	}
 	bShowToolbar = section.GetBool(L"ShowToolbar", true);

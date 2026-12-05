@@ -8,11 +8,12 @@ namespace {
 
 constexpr LPCWSTR PersonalSection = L"Personal";
 constexpr LPCWSTR LegacySection = L"Settings";
+constexpr LPCWSTR LegacyFlagsSection = L"Settings2";
 constexpr LPCWSTR VersionKey = L"Version";
 constexpr LPCWSTR VersionValue = L"1";
 constexpr UINT CurrentVersion = 1;
 
-enum class Kind { Bool, String };
+enum class Kind { Bool, Int, String };
 
 struct Entry {
 	LPCWSTR key;
@@ -21,6 +22,7 @@ struct Entry {
 	bool boolDefault;
 	LPCWSTR stringDefault;
 	int capacity;
+	int intDefault = 0;
 };
 
 constexpr Entry entries[] = {
@@ -33,6 +35,7 @@ constexpr Entry entries[] = {
 		offsetof(PersonalSettingsValues, webdav) + offsetof(WebDAVSettings, url), false, L"", 1024},
 	{L"WebDAVUser", Kind::String,
 		offsetof(PersonalSettingsValues, webdav) + offsetof(WebDAVSettings, user), false, L"", 128},
+	{L"PersonalGuideVersion", Kind::Int, offsetof(PersonalSettingsValues, guideVersion), false, nullptr, 0, 0},
 };
 
 bool PersonalIniPath(LPCWSTR legacyIniPath, LPWSTR path, int capacity) noexcept {
@@ -52,6 +55,12 @@ bool WriteEntry(LPCWSTR path, const Entry &entry, const PersonalSettingsValues &
 		const bool value = *reinterpret_cast<const bool *>(base + entry.offset);
 		return WritePrivateProfileStringW(PersonalSection, entry.key, value ? L"1" : L"0", path) != FALSE;
 	}
+	if (entry.kind == Kind::Int) {
+		WCHAR buffer[32]{};
+		const int value = *reinterpret_cast<const int *>(base + entry.offset);
+		swprintf_s(buffer, L"%d", value);
+		return WritePrivateProfileStringW(PersonalSection, entry.key, buffer, path) != FALSE;
+	}
 	const auto *value = reinterpret_cast<LPCWSTR>(base + entry.offset);
 	return WritePrivateProfileStringW(PersonalSection, entry.key, value, path) != FALSE;
 }
@@ -70,9 +79,22 @@ bool PersonalSettings_Load(LPCWSTR legacyIniPath, PersonalSettingsValues &values
 	for (const auto &entry : entries) {
 		if (entry.kind == Kind::Bool) {
 			*reinterpret_cast<bool *>(base + entry.offset) = ReadBool(source, section, entry.key, entry.boolDefault);
+		} else if (entry.kind == Kind::Int) {
+			*reinterpret_cast<int *>(base + entry.offset) = GetPrivateProfileIntW(section, entry.key, entry.intDefault, source);
 		} else {
 			auto *value = reinterpret_cast<LPWSTR>(base + entry.offset);
 			GetPrivateProfileStringW(section, entry.key, entry.stringDefault, value, entry.capacity, source);
+		}
+	}
+	if (existing && values.guideVersion == 0) {
+		// Migration from the upstream [Flags] key used before Personal.ini.
+		const UINT legacy = GetPrivateProfileIntW(LegacyFlagsSection, L"PersonalGuideVersion", 0, legacyIniPath);
+		if (legacy) {
+			values.guideVersion = static_cast<int>(legacy);
+			WCHAR buffer[32]{};
+			swprintf_s(buffer, L"%d", values.guideVersion);
+			WritePrivateProfileStringW(PersonalSection, L"PersonalGuideVersion", buffer, path);
+			WritePrivateProfileStringW(LegacyFlagsSection, L"PersonalGuideVersion", nullptr, legacyIniPath);
 		}
 	}
 	if (existing) {
@@ -84,10 +106,12 @@ bool PersonalSettings_Load(LPCWSTR legacyIniPath, PersonalSettingsValues &values
 		// First run with the new layout: move the legacy [Settings] values into
 		// Personal.ini and remove them from the upstream section so the two files
 		// never carry the same key.
+		values.guideVersion = static_cast<int>(GetPrivateProfileIntW(LegacyFlagsSection, L"PersonalGuideVersion", values.guideVersion, legacyIniPath));
 		if (PersonalSettings_Save(legacyIniPath, values)) {
 			for (const auto &entry : entries) {
 				WritePrivateProfileStringW(LegacySection, entry.key, nullptr, legacyIniPath);
 			}
+			WritePrivateProfileStringW(LegacyFlagsSection, L"PersonalGuideVersion", nullptr, legacyIniPath);
 		}
 	}
 	return true;
