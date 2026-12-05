@@ -1257,6 +1257,335 @@ size_t CountTextLines(const unsigned char *data, size_t length) noexcept {
 	return lines;
 }
 
+constexpr size_t MaxDiffLines = 2000;
+constexpr size_t MaxDiffBytes = 512 * 1024;
+constexpr size_t MaxDiffOutputLines = 2000;
+
+struct ArchiveDiffEntry {
+	uint32_t index = 0;
+	std::wstring name;
+	std::wstring status;
+	std::vector<unsigned char> archive;
+	std::vector<unsigned char> current;
+	bool hasCurrent = false;
+};
+
+struct ArchiveDiffContext {
+	std::wstring archivePath;
+	std::wstring configDir;
+	std::vector<ArchiveDiffEntry> entries;
+	std::wstring error;
+	HFONT font = nullptr;
+};
+
+bool DecodeDiffText(const std::vector<unsigned char> &bytes, std::wstring &text, bool &binary) {
+	binary = false;
+	text.clear();
+	if (bytes.size() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
+		if ((bytes.size() - 2) % 2) {
+			binary = true;
+			return false;
+		}
+		text.assign(reinterpret_cast<const wchar_t *>(bytes.data() + 2), (bytes.size() - 2) / 2);
+	} else if (bytes.size() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
+		if ((bytes.size() - 2) % 2) {
+			binary = true;
+			return false;
+		}
+		for (size_t i = 2; i + 1 < bytes.size(); i += 2) {
+			text.push_back(static_cast<wchar_t>((bytes[i] << 8) | bytes[i + 1]));
+		}
+	} else {
+		size_t start = bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+		for (size_t i = start; i < bytes.size(); ++i) {
+			if (bytes[i] == 0) {
+				binary = true;
+				return false;
+			}
+		}
+		const int length = static_cast<int>(bytes.size() - start);
+		if (length > 0) {
+			UINT codePage = CP_UTF8;
+			int chars = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+				reinterpret_cast<const char *>(bytes.data() + start), length, nullptr, 0);
+			if (chars <= 0) {
+				codePage = CP_ACP;
+				chars = MultiByteToWideChar(CP_ACP, 0, reinterpret_cast<const char *>(bytes.data() + start),
+					length, nullptr, 0);
+			}
+			if (chars <= 0) {
+				binary = true;
+				return false;
+			}
+			text.resize(static_cast<size_t>(chars));
+			MultiByteToWideChar(codePage, 0, reinterpret_cast<const char *>(bytes.data() + start), length,
+				text.data(), chars);
+		}
+	}
+	if (text.find(L'\0') != std::wstring::npos) {
+		binary = true;
+		return false;
+	}
+	return true;
+}
+
+void SplitDiffLines(const std::wstring &text, std::vector<std::wstring> &lines) {
+	lines.clear();
+	size_t start = 0;
+	for (size_t i = 0; i < text.size(); ++i) {
+		if (text[i] != L'\n') continue;
+		size_t end = i;
+		if (end > start && text[end - 1] == L'\r') --end;
+		lines.emplace_back(text.substr(start, end - start));
+		start = i + 1;
+	}
+	if (start < text.size()) {
+		size_t end = text.size();
+		if (end > start && text[end - 1] == L'\r') --end;
+		lines.emplace_back(text.substr(start, end - start));
+	}
+}
+
+std::wstring DiffStatus(const ArchiveDiffEntry &entry) {
+	if (!entry.hasCurrent) return LocalText(L"New", L"新增");
+	if (entry.current == entry.archive) return LocalText(L"Same", L"相同");
+	return LocalText(L"Changed", L"修改");
+}
+
+std::wstring BuildUnifiedDiff(const std::vector<std::wstring> &oldLines,
+	const std::vector<std::wstring> &newLines) {
+	const size_t n = oldLines.size();
+	const size_t m = newLines.size();
+	if (n > MaxDiffLines || m > MaxDiffLines) {
+		WCHAR summary[160]{};
+		swprintf_s(summary, LocalText(L"File is too large for a line diff (%zu -> %zu lines).",
+			L"文件较大，仅显示行数变化（%zu 行 -> %zu 行）。"), n, m);
+		return summary;
+	}
+	const size_t stride = m + 1;
+	std::vector<uint16_t> lcs((n + 1) * stride);
+	for (size_t i = n; i-- > 0;) {
+		for (size_t j = m; j-- > 0;) {
+			lcs[i * stride + j] = oldLines[i] == newLines[j]
+				? static_cast<uint16_t>(lcs[(i + 1) * stride + j + 1] + 1)
+				: std::max(lcs[(i + 1) * stride + j], lcs[i * stride + j + 1]);
+		}
+	}
+
+	std::wstring out = LocalText(L"Old = current Config, New = archive\r\n\r\n",
+		L"旧 = 当前 Config，新 = 备份归档\r\n\r\n");
+	size_t i = 0, j = 0, oldNo = 1, newNo = 1, emitted = 0;
+	while (i < n || j < m) {
+		if (emitted >= MaxDiffOutputLines) {
+			out += LocalText(L"... diff truncated ...\r\n", L"……差异过长，已截断……\r\n");
+			break;
+		}
+		if (i < n && j < m && oldLines[i] == newLines[j]) {
+			out += L"  " + std::to_wstring(oldNo) + L"/" + std::to_wstring(newNo) + L" | " + oldLines[i] + L"\r\n";
+			++i;
+			++j;
+			++oldNo;
+			++newNo;
+		} else if (j < m && (i == n || lcs[(i + 1) * stride + j] >= lcs[i * stride + j + 1])) {
+			out += L"+ " + std::to_wstring(newNo) + L" | " + newLines[j] + L"\r\n";
+			++j;
+			++newNo;
+		} else {
+			out += L"- " + std::to_wstring(oldNo) + L" | " + oldLines[i] + L"\r\n";
+			++i;
+			++oldNo;
+		}
+		++emitted;
+	}
+	return out;
+}
+
+bool LoadArchiveDiffEntries(ArchiveDiffContext &context) {
+	std::vector<unsigned char> archive;
+	if (!ReadAllBytes(context.archivePath.c_str(), archive, MaxConfigArchiveSize)) {
+		context.error = LocalText(L"Could not read the settings archive.", L"无法读取设置归档。");
+		return false;
+	}
+	std::vector<ConfigFileData> files;
+	if (!ParseConfigArchive(archive, files)) {
+		context.error = LocalText(L"Not a valid settings archive.", L"不是有效的设置归档。");
+		return false;
+	}
+	for (const auto &file : files) {
+		ArchiveDiffEntry entry;
+		entry.index = file.index;
+		entry.name = ConfigFileNames[file.index];
+		entry.archive = file.bytes;
+		if (file.index == SyntaxConfigIndex) {
+			entry.hasCurrent = BuildSyntaxBackup(context.configDir.c_str(), entry.current);
+		} else {
+			WCHAR currentPath[MAX_PATH]{};
+			entry.hasCurrent = !context.configDir.empty()
+				&& PathCombineW(currentPath, context.configDir.c_str(), entry.name.c_str())
+				&& ReadAllBytes(currentPath, entry.current, MaxConfigFileSize);
+		}
+		entry.status = file.index == SyntaxConfigIndex
+			? (entry.hasCurrent
+				? (entry.current == entry.archive
+					? LocalText(L"Same", L"相同")
+					: LocalText(L"Changed (syntax bundle)", L"修改（语法配置包）"))
+				: LocalText(L"Unreadable", L"无法读取"))
+			: DiffStatus(entry);
+		context.entries.push_back(std::move(entry));
+	}
+	return true;
+}
+
+void ShowArchiveDiffEntry(HWND dialog, ArchiveDiffContext &context, int index) {
+	if (index < 0 || static_cast<size_t>(index) >= context.entries.size()) return;
+	const auto &entry = context.entries[static_cast<size_t>(index)];
+	std::wstring text = entry.name + L"\r\n" + entry.status + L"\r\n\r\n";
+	if (!entry.hasCurrent) {
+		text += LocalText(L"This file is not present in the current configuration; restoring will add it.\r\n\r\n",
+			L"当前配置中没有此文件，恢复时会新增。\r\n\r\n");
+	} else if (entry.current == entry.archive) {
+		text += LocalText(L"Contents are identical.", L"内容相同。");
+		SetDlgItemTextW(dialog, IDC_DIFF_TEXT, text.c_str());
+		SetDlgItemTextW(dialog, IDC_DIFF_STATUS, (entry.name + L"  ·  " + entry.status).c_str());
+		return;
+	} else if (entry.index == SyntaxConfigIndex) {
+		text += LocalText(L"Syntax overrides are stored as a binary bundle; line diff is unavailable.",
+			L"语法覆盖以二进制配置包保存，无法逐行比较。");
+		SetDlgItemTextW(dialog, IDC_DIFF_TEXT, text.c_str());
+		SetDlgItemTextW(dialog, IDC_DIFF_STATUS, (entry.name + L"  ·  " + entry.status).c_str());
+		return;
+	}
+
+	std::wstring oldText, newText;
+	bool oldBinary = false, newBinary = false;
+	const bool oldOk = DecodeDiffText(entry.hasCurrent ? entry.current : std::vector<unsigned char>{}, oldText, oldBinary);
+	const bool newOk = DecodeDiffText(entry.archive, newText, newBinary);
+	if (!oldOk || !newOk || oldBinary || newBinary) {
+		text += LocalText(L"Binary content changed; line diff is unavailable.", L"二进制内容已变化，无法逐行比较。");
+	} else {
+		std::vector<std::wstring> oldLines, newLines;
+		SplitDiffLines(oldText, oldLines);
+		SplitDiffLines(newText, newLines);
+		if (entry.current.size() > MaxDiffBytes || entry.archive.size() > MaxDiffBytes
+			|| oldLines.size() > MaxDiffLines || newLines.size() > MaxDiffLines) {
+			WCHAR summary[160]{};
+			swprintf_s(summary, LocalText(L"File is too large for a line diff (%zu -> %zu lines).",
+				L"文件较大，仅显示行数变化（%zu 行 -> %zu 行）。"), oldLines.size(), newLines.size());
+			text += summary;
+		} else {
+			text += BuildUnifiedDiff(oldLines, newLines);
+		}
+	}
+	SetDlgItemTextW(dialog, IDC_DIFF_TEXT, text.c_str());
+	SetDlgItemTextW(dialog, IDC_DIFF_STATUS, (entry.name + L"  ·  " + entry.status).c_str());
+}
+
+void LayoutArchiveDiff(HWND dialog) noexcept {
+	RECT client{};
+	GetClientRect(dialog, &client);
+	const UINT dpi = GetWindowDPI(dialog);
+	const int pad = MulDiv(8, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int gap = MulDiv(8, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int statusHeight = MulDiv(16, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int closeWidth = MulDiv(64, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int closeHeight = MulDiv(22, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int bottom = static_cast<int>(client.bottom) - pad;
+	const int closeY = std::max(pad, bottom - closeHeight);
+	const int statusY = std::max(pad, closeY - statusHeight);
+	const int contentHeight = std::max(MulDiv(40, dpi, USER_DEFAULT_SCREEN_DPI), statusY - gap - pad);
+	const int listWidth = std::clamp(static_cast<int>(client.right) / 4,
+		MulDiv(140, dpi, USER_DEFAULT_SCREEN_DPI), MulDiv(220, dpi, USER_DEFAULT_SCREEN_DPI));
+	constexpr UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
+	SetWindowPos(GetDlgItem(dialog, IDC_DIFF_FILES), nullptr, pad, pad, listWidth, contentHeight, flags);
+	SetWindowPos(GetDlgItem(dialog, IDC_DIFF_TEXT), nullptr, pad + listWidth + gap, pad,
+		std::max(MulDiv(120, dpi, USER_DEFAULT_SCREEN_DPI),
+			static_cast<int>(client.right) - 2 * pad - listWidth - gap),
+		contentHeight, flags);
+	SetWindowPos(GetDlgItem(dialog, IDC_DIFF_STATUS), nullptr, pad, statusY,
+		std::max(MulDiv(120, dpi, USER_DEFAULT_SCREEN_DPI),
+			static_cast<int>(client.right) - 2 * pad - closeWidth - gap), statusHeight, flags);
+	SetWindowPos(GetDlgItem(dialog, IDCANCEL), nullptr,
+		static_cast<int>(client.right) - pad - closeWidth, closeY, closeWidth, closeHeight, flags);
+}
+
+INT_PTR CALLBACK ArchiveDiffDlgProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
+	auto *context = reinterpret_cast<ArchiveDiffContext *>(GetWindowLongPtrW(dialog, DWLP_USER));
+	if (message == WM_INITDIALOG) {
+		context = reinterpret_cast<ArchiveDiffContext *>(lParam);
+		SetWindowLongPtrW(dialog, DWLP_USER, lParam);
+		SendDlgItemMessageW(dialog, IDC_DIFF_TEXT, EM_SETLIMITTEXT, 2 * 1024 * 1024, 0);
+		if (!LoadArchiveDiffEntries(*context)) {
+			SetDlgItemTextW(dialog, IDC_DIFF_STATUS, context->error.c_str());
+			EnableWindow(GetDlgItem(dialog, IDC_DIFF_FILES), FALSE);
+		} else {
+			for (const auto &entry : context->entries) {
+				const std::wstring label = entry.name + L"  ·  " + entry.status;
+				SendDlgItemMessageW(dialog, IDC_DIFF_FILES, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+			}
+			if (!context->entries.empty()) {
+				SendDlgItemMessageW(dialog, IDC_DIFF_FILES, LB_SETCURSEL, 0, 0);
+				ShowArchiveDiffEntry(dialog, *context, 0);
+			}
+		}
+		LOGFONTW font{};
+		font.lfHeight = -MulDiv(9, GetWindowDPI(dialog), 72);
+		font.lfWeight = FW_NORMAL;
+		font.lfCharSet = DEFAULT_CHARSET;
+		font.lfQuality = CLEARTYPE_QUALITY;
+		lstrcpynW(font.lfFaceName, L"Consolas", COUNTOF(font.lfFaceName));
+		if (HFONT created = CreateFontIndirectW(&font)) {
+			context->font = created;
+			SendDlgItemMessageW(dialog, IDC_DIFF_TEXT, WM_SETFONT, reinterpret_cast<WPARAM>(created), TRUE);
+		}
+		LayoutArchiveDiff(dialog);
+		ApplyWebDAVDialogTheme(dialog);
+		CenterDlgInParent(dialog);
+		return TRUE;
+	}
+	if (!context) return FALSE;
+	if (message == WM_GETMINMAXINFO) {
+		auto *info = reinterpret_cast<MINMAXINFO *>(lParam);
+		const UINT dpi = GetWindowDPI(dialog);
+		info->ptMinTrackSize.x = MulDiv(520, dpi, USER_DEFAULT_SCREEN_DPI);
+		info->ptMinTrackSize.y = MulDiv(260, dpi, USER_DEFAULT_SCREEN_DPI);
+		return TRUE;
+	}
+	if (message == WM_SIZE || message == WM_DPICHANGED) {
+		LayoutArchiveDiff(dialog);
+		return TRUE;
+	}
+	if (message == WM_CTLCOLORDLG || message == WM_CTLCOLORSTATIC || message == WM_CTLCOLOREDIT
+		|| message == WM_CTLCOLORLISTBOX || message == WM_CTLCOLORBTN) {
+		return PersonalTheme_ControlColor(message, reinterpret_cast<HDC>(wParam));
+	}
+	if (message == WM_NOTIFY) {
+		if (const LRESULT draw = PersonalTheme_DrawButton(reinterpret_cast<const NMHDR *>(lParam)); draw != -1) {
+			return draw;
+		}
+	}
+	if (message == WM_NCDESTROY) {
+		if (context->font) DeleteObject(context->font);
+		context->font = nullptr;
+		return FALSE;
+	}
+	if (message == WM_CLOSE) {
+		EndDialog(dialog, IDCANCEL);
+		return TRUE;
+	}
+	if (message != WM_COMMAND) return FALSE;
+	const UINT control = LOWORD(wParam);
+	if (control == IDC_DIFF_FILES && HIWORD(wParam) == LBN_SELCHANGE) {
+		const int index = static_cast<int>(SendDlgItemMessageW(dialog, IDC_DIFF_FILES, LB_GETCURSEL, 0, 0));
+		ShowArchiveDiffEntry(dialog, *context, index);
+		return TRUE;
+	}
+	if (control == IDCANCEL) {
+		EndDialog(dialog, IDCANCEL);
+		return TRUE;
+	}
+	return FALSE;
+}
+
 void ShowArchivePreview(HWND dialog, ConfigManagerContext &context, int index) {
 	if (index < 0 || static_cast<size_t>(index) >= context.versions.size()) return;
 	if (IsCloudHistory(dialog)) {
@@ -1264,69 +1593,15 @@ void ShowArchivePreview(HWND dialog, ConfigManagerContext &context, int index) {
 			L"请先下载 WebDAV 版本后再预览内容。"), LocalText(L"Preview Backup", L"预览备份"), MB_OK | MB_ICONINFORMATION);
 		return;
 	}
-	WCHAR folder[MAX_PATH]{}, path[MAX_PATH]{};
+	WCHAR folder[MAX_PATH]{}, path[MAX_PATH]{}, configDir[MAX_PATH]{};
 	if (!PersonalStorage_GetDataFolder(folder, BackupFolder, false)
 		|| !PathCombineW(path, folder, context.versions[static_cast<size_t>(index)].c_str())) return;
-	std::vector<unsigned char> archive;
-	if (!ReadAllBytes(path, archive, MaxConfigArchiveSize) || archive.size() < 12
-		|| std::memcmp(archive.data(), ConfigArchiveMagic, sizeof(ConfigArchiveMagic)) != 0) {
-		ShowCenteredMessageBox(dialog, LocalText(L"Not a valid settings archive.", L"不是有效的设置归档。"),
-			LocalText(L"Preview Backup", L"预览备份"), MB_OK | MB_ICONERROR);
-		return;
-	}
-	const auto getU32 = [&](size_t offset) noexcept {
-		return static_cast<uint32_t>(archive[offset]) | (static_cast<uint32_t>(archive[offset + 1]) << 8)
-			| (static_cast<uint32_t>(archive[offset + 2]) << 16) | (static_cast<uint32_t>(archive[offset + 3]) << 24);
-	};
-	const uint32_t count = getU32(8);
-	WCHAR configDir[MAX_PATH]{};
 	PersonalStorage_GetDataFolder(configDir, L"Config", false);
-	size_t offset = 12;
-	std::wstring preview;
-	WCHAR header[96]{};
-	swprintf_s(header, LocalText(L"Archive contents (%u files)\n\n", L"归档内容（%u 个文件）\n\n"), count);
-	preview = header;
-	for (uint32_t i = 0; i < count && offset + 12 <= archive.size(); ++i) {
-		const uint32_t fileIndex = getU32(offset);
-		const uint32_t length = getU32(offset + 4);
-		offset += 12;
-		if (offset + length > archive.size()) break;
-		const LPCWSTR name = fileIndex < std::size(ConfigFileNames) ? ConfigFileNames[fileIndex] : L"(unknown)";
-		std::wstring status = [&]() -> std::wstring {
-			std::vector<unsigned char> current;
-			bool hasCurrent = false;
-			if (fileIndex == SyntaxConfigIndex) {
-				// The syntax entry is a bundle of overrides/custom files, not a
-				// file named SyntaxConfigs in the Config directory.
-				hasCurrent = BuildSyntaxBackup(configDir, current);
-			} else {
-				WCHAR currentPath[MAX_PATH]{};
-				hasCurrent = *configDir && PathCombineW(currentPath, configDir, name)
-					&& ReadAllBytes(currentPath, current, MaxConfigArchiveSize);
-			}
-			if (!hasCurrent) {
-				return fileIndex == SyntaxConfigIndex
-					? LocalText(L"Unreadable", L"无法读取")
-					: LocalText(L"New", L"新增");
-			}
-			if (current.size() == length && (length == 0
-				|| std::memcmp(current.data(), archive.data() + offset, length) == 0)) {
-				return LocalText(L"Unchanged", L"相同");
-			}
-			if (fileIndex == SyntaxConfigIndex) {
-				return LocalText(L"Changed (syntax bundle)", L"修改（语法配置包）");
-			}
-			WCHAR lineCount[64]{};
-			swprintf_s(lineCount, LocalText(L"Changed (lines %zu to %zu)", L"修改（行 %zu 到 %zu）"),
-				CountTextLines(current.data(), current.size()), CountTextLines(archive.data() + offset, length));
-			return lineCount;
-		}();
-		WCHAR line[320]{};
-		swprintf_s(line, L"%s  ·  %s  ·  %.1f KB\n", name, status.c_str(), static_cast<double>(length) / 1024.0);
-		preview += line;
-		offset += length;
-	}
-	ShowCenteredMessageBox(dialog, preview.c_str(), LocalText(L"Archive Contents", L"归档内容"), MB_OK | MB_ICONINFORMATION);
+	ArchiveDiffContext diff;
+	diff.archivePath = path;
+	diff.configDir = configDir;
+	ThemedDialogBoxParam(g_hInstance, MAKEINTRESOURCEW(IDD_ARCHIVE_DIFF), dialog, ArchiveDiffDlgProc,
+		reinterpret_cast<LPARAM>(&diff));
 }
 
 void DeleteSelectedVersion(HWND dialog, ConfigManagerContext &context) {
@@ -1614,6 +1889,9 @@ INT_PTR CALLBACK ConfigManagerDialogProc(HWND dialog, UINT message, WPARAM wPara
 			EnableWindow(GetDlgItem(dialog, IDC_CONFIG_RESTORE_VERSION), index >= 0);
 			EnableWindow(GetDlgItem(dialog, IDC_CONFIG_DELETE_VERSION), index >= 0);
 			if (index >= 0) ShowVersionDetails(dialog, context, index);
+		} else if (HIWORD(wParam) == LBN_DBLCLK) {
+			const int index = static_cast<int>(SendDlgItemMessageW(dialog, IDC_CONFIG_VERSIONS, LB_GETCURSEL, 0, 0));
+			if (index >= 0) ShowArchivePreview(dialog, context, index);
 		}
 		return TRUE;
 	case IDC_CONFIG_DELETE_VERSION:
