@@ -3075,6 +3075,8 @@ void MsgInitMenu(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
 	EnableCmd(hmenu, IDM_TAB_CLOSE, tabsReady);
 	EnableCmd(hmenu, IDM_TAB_REOPEN, tabsReady);
 	CheckCmd(hmenu, IDM_PERSONAL_SEARCH, bPersonalSearch);
+	CheckCmd(hmenu, IDM_PERSONAL_RESTORE_TABS, bRestoreSessionTabs);
+	EnableCmd(hmenu, IDM_PERSONAL_RESTORE_TABS, bPersonalTabs);
 	EnableCmd(hmenu, IDM_GLOBAL_SEARCH, bPersonalSearch);
 	CheckCmd(hmenu, IDM_CLOSE_BACKUP, backupSettingsOnExit);
 	CheckCmd(hmenu, IDM_PERSONAL_WEBDAV, bPersonalWebDAV);

@@ -51,6 +51,10 @@ static bool Personal_HandleCommand(HWND hwnd, UINT command) noexcept {
 		bPersonalSearch = !bPersonalSearch;
 		PersonalSettings_SaveCurrent();
 		return true;
+	case IDM_PERSONAL_RESTORE_TABS:
+		bRestoreSessionTabs = !bRestoreSessionTabs;
+		PersonalSettings_SaveCurrent();
+		return true;
 	case IDM_CLOSE_BACKUP:
 		backupSettingsOnExit = !backupSettingsOnExit;
 		PersonalSettings_SaveCurrent();

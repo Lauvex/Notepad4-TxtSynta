@@ -133,6 +133,8 @@ void AddLayoutSwitch(HMENU settings, bool custom, bool chinese) noexcept {
 	if (features) {
 		AppendMenuW(features, MF_STRING, IDM_PERSONAL_TABS, chinese ? L"多标签页" : L"Multiple Tabs");
 		AppendMenuW(features, MF_STRING, IDM_PERSONAL_SEARCH, chinese ? L"全局搜索" : L"Global Search");
+		AppendMenuW(features, MF_STRING, IDM_PERSONAL_RESTORE_TABS,
+			chinese ? L"启动时恢复标签页" : L"Restore Tabs on Startup");
 		AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(features),
 			chinese ? L"个人功能" : L"Personal Features");
 	}

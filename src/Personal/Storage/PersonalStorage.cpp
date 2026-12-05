@@ -1177,6 +1177,19 @@ void RefreshVersionHistory(HWND dialog, ConfigManagerContext &context) {
 	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_DELETE_VERSION), !context.versions.empty());
 }
 
+uint32_t ArchiveFileCount(LPCWSTR path) noexcept {
+	HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+		nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (file == INVALID_HANDLE_VALUE) return 0;
+	unsigned char header[12]{};
+	DWORD read = 0;
+	const BOOL ok = ReadFile(file, header, sizeof(header), &read, nullptr);
+	CloseHandle(file);
+	if (!ok || read < sizeof(header) || std::memcmp(header, ConfigArchiveMagic, sizeof(ConfigArchiveMagic)) != 0) return 0;
+	return static_cast<uint32_t>(header[8]) | (static_cast<uint32_t>(header[9]) << 8)
+		| (static_cast<uint32_t>(header[10]) << 16) | (static_cast<uint32_t>(header[11]) << 24);
+}
+
 void ShowVersionDetails(HWND dialog, ConfigManagerContext &context, int index) {
 	if (index < 0 || static_cast<size_t>(index) >= context.versions.size()) return;
 	WCHAR label[256]{};
@@ -1193,6 +1206,12 @@ void ShowVersionDetails(HWND dialog, ConfigManagerContext &context, int index) {
 				swprintf_s(status, L"%s · %.1f MB", label, static_cast<double>(bytes) / (1024.0 * 1024.0));
 			} else {
 				swprintf_s(status, L"%s · %.0f KB", label, static_cast<double>(bytes) / 1024.0);
+			}
+			const uint32_t files = ArchiveFileCount(path);
+			if (files) {
+				WCHAR suffix[64]{};
+				swprintf_s(suffix, LocalText(L" · %u files", L" · %u 个文件"), files);
+				lstrcatW(status, suffix);
 			}
 		}
 	}
