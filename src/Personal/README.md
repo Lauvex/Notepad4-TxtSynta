@@ -36,3 +36,23 @@ contain small integration hooks marked with `// Personal:`.
   upstream rc files.
 - Keep `Config/Personal.ini` as the single personal settings file; official
   `Notepad4.ini` must not contain personal keys.
+
+## Personal.ini keys
+
+The schema lives in `Settings/PersonalSettings.cpp`; defaults are applied by
+`PersonalSettings_Reset`.
+
+| Key | Type | Purpose |
+| --- | --- | --- |
+| `Tabs` / `TabsEnabled` | bool | Enable the tab workspace. |
+| `GlobalSearch` | bool | Enable Global Search. |
+| `MenuLayout` | bool | Group menus by function. |
+| `BackupSettingsOnExit` | bool | Create a local backup on exit. |
+| `PersonalWebDAV` | bool | Enable WebDAV backup. |
+| `WebDAVURL` / `WebDAVUser` / `WebDAVProxy` | string | WebDAV endpoint, user and optional proxy. |
+| `GlobalSearchMatchCase` / `WholeWord` / `Regex` | bool | Search option defaults. |
+| `SearchScopeMenu/Tabs/Text/Recent` | bool | Search range defaults. |
+| `SearchHistory` | string | Recent queries, `|` separated. |
+| `RestoreTabs` / `SessionTabs` | bool/string | Restore the previous tab session. |
+| `SettingsWidth` / `SettingsHeight` | int | Saved settings-window size at logical DPI. |
+| `PersonalGuideVersion` | int | First-run guide marker. |
