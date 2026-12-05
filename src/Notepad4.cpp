@@ -556,8 +556,9 @@ static void ShowPersonalGuide(HWND hwnd) noexcept {
 		  L"• 默认按功能分组显示菜单。可在设置中取消“按功能分组的菜单”以切换到官方菜单布局。\n"
 		  L"• “设置 → 全部设置”按用途整理偏好，可按名称或说明搜索。\n"
 		  L"• 在分组菜单中，从“设置 → 主题风格”切换配色，从“文档 → 语法高亮”选择原有的语法和配色配置。\n"
-		  L"• Ctrl+Shift+Q 打开全局搜索；Ctrl+Alt+PageUp / PageDown 切换标签；Ctrl+Shift+F4 关闭标签。状态栏编码可直接点击修改。\n\n"
-		  L"• 恢复设置时可选择本地归档或 WebDAV，并勾选要恢复的配置。\n"
+		  L"• Ctrl+Shift+Q 打开全局搜索；右侧“...”打开搜索选项。Ctrl+Alt+PageUp / PageDown 切换标签；Ctrl+Shift+F4 关闭标签。状态栏编码可直接点击修改。\n"
+		  L"• 标签页右键“打开所在文件夹”遵循“设置 → 使用 matepath 打开文件夹”；关闭该选项时使用资源管理器。\n\n"
+		  L"• 恢复设置时可选择本地归档或 WebDAV，并勾选要恢复的配置；备份窗口只管理版本，不提供差异预览。\n"
 		  L"数据目录：文档\\Notepad4-TxtSyntax\\（Config、Backups、Exports、Recovery）。下载新版后会自动读取这里已有的设置。\n"
 		  L"以后可从“帮助 → 个人版功能与设置”再次打开本说明。"
 		: L"Personal Edition Features and Settings\n\n"
@@ -566,8 +567,9 @@ static void ShowPersonalGuide(HWND hwnd) noexcept {
 		  L"• Menus are grouped by function by default. Clear Menu Grouped by Function in Settings to switch to the official layout.\n"
 		  L"• Settings > All Settings groups preferences by purpose and lets you search their names and descriptions.\n"
 		  L"• In the grouped menu, find themes under Settings and the built-in schemes under Document > Syntax Highlighting.\n"
-		  L"• Ctrl+Shift+Q opens Global Search. Ctrl+Alt+PageUp / PageDown switches tabs. Ctrl+Shift+F4 closes the current tab. Click the encoding in the status bar to change it.\n\n"
-		  L"• Choose a local archive or WebDAV, then select the settings to restore.\n"
+		  L"• Ctrl+Shift+Q opens Global Search; use the ... button for search options. Ctrl+Alt+PageUp / PageDown switches tabs. Ctrl+Shift+F4 closes the current tab. Click the encoding in the status bar to change it.\n"
+		  L"• The tab context menu's Open Containing Folder honors Settings > Open Folder with matepath; turn it off to use Explorer.\n\n"
+		  L"• Choose a local archive or WebDAV, then select the settings to restore. The backup window manages versions only; it has no diff preview.\n"
 		  L"Data folder: Documents\\Notepad4-TxtSyntax\\ (Config, Backups, Exports, Recovery). New downloads automatically reuse these settings.\n"
 		  L"Use Help > Personal Edition Features and Settings to open this again.";
 	MSGBOXPARAMSW box{sizeof(box)};
