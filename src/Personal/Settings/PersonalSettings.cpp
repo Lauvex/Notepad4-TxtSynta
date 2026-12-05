@@ -10,8 +10,8 @@ constexpr LPCWSTR PersonalSection = L"Personal";
 constexpr LPCWSTR LegacySection = L"Settings";
 constexpr LPCWSTR LegacyFlagsSection = L"Settings2";
 constexpr LPCWSTR VersionKey = L"Version";
-constexpr LPCWSTR VersionValue = L"1";
-constexpr UINT CurrentVersion = 1;
+constexpr LPCWSTR VersionValue = L"2";
+constexpr UINT CurrentVersion = 2;
 
 enum class Kind { Bool, Int, String };
 
@@ -110,8 +110,17 @@ bool PersonalSettings_Load(LPCWSTR legacyIniPath, PersonalSettingsValues &values
 		}
 	}
 	if (existing) {
-		if (GetPrivateProfileIntW(PersonalSection, VersionKey, 0, path) < static_cast<int>(CurrentVersion)) {
-			WritePrivateProfileStringW(PersonalSection, VersionKey, VersionValue, path);
+		const int version = GetPrivateProfileIntW(PersonalSection, VersionKey, 0, path);
+		if (version < static_cast<int>(CurrentVersion)) {
+			// Personal Edition defaults are all-on. Apply that default once when
+			// upgrading an older Personal.ini; later user choices are preserved.
+			values.tabs = true;
+			values.search = true;
+			values.menuLayout = true;
+			values.backupOnExit = true;
+			values.webdavEnabled = true;
+			values.restoreTabs = true;
+			PersonalSettings_Save(legacyIniPath, values);
 		}
 	}
 	if (!existing) {
