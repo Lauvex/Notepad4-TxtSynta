@@ -39,7 +39,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-upstream-drift
 ## 代码边界
 
 - 个人实现放在 `src/Personal/**`，官方文件只留入口级钩子，统一标记 `// Personal:`。
-- 官方文件中的 `// Personal:` 钩子清单见 [二开接入清单](doc/personal-integration-map.md)；新增钩子必须同步更新该文档。
+- 官方文件中的 `// Personal:` 钩子说明见 [个人模块说明](src/Personal/README.md)；新增钩子必须同步更新该文档。
 - 新个人源文件通过 [Personal.props](build/Personal.props) 的通配符自动加入工程，不再逐文件修改 `Notepad4.vcxproj`。
 - 个人对话框、字符串、控件/命令 ID 在 `src/Personal/Resources/`；官方 `.rc` 只保留一行 include，`resource.h` 只保留一行个人头文件 include。
 - 个人设置写入 `Config/Personal.ini`（schema + `Version`），不混入官方 `[Settings]`/`[Settings2]`；构建会把 `doc/*.ini` 复制为输出目录的 `*-default`，供「重置全部」使用。

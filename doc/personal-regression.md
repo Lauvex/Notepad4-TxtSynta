@@ -21,8 +21,10 @@ Launch the app from Explorer (not an elevated shell) and open each window:
 | `40910` | Manage Themes | theme editor |
 | `40827` | Keyboard Shortcuts | 232 query |
 | `40815` | Global Search | 201 query |
+| `40814` | Personal Guide | 256 guide text |
 
-Last result: all six windows open with the expected controls.
+Last result: all personal windows open with the expected controls. The All
+Settings window keeps `WS_THICKFRAME`; theme management stays fixed-size.
 
 ## Manual checks
 
@@ -43,9 +45,14 @@ Last result: all six windows open with the expected controls.
   `Config` (Notepad4.ini, Personal.ini, matepath.ini, theme INIs),
   `Backups\Settings`, `Exports` and `Recovery`; no personal settings are
   written to the program directory or `%LOCALAPPDATA%` in the normal case.
-- Language: switch the UI to English and open the six windows; no Chinese
-  remains except user-provided theme names. Switch back and verify the Chinese
-  resources still load.
+- Language: switch the UI to English and open the personal windows plus the
+  guide; no Chinese remains except user-provided theme names. Switch back and
+  verify the Chinese resources still load.
+- Defaults: a missing or upgraded `Personal.ini` has all personal feature
+  switches on; `Version=2` and `PersonalGuideVersion=3`.
+- Help: the guide shows the data tree, matepath behavior, space-separated menu
+  search and the "backup has no diff preview" note.
+- CI: Personal CI and TxtSyntax Windows x64 must pass on the pushed commit.
 
 ## Known limits
 
@@ -53,4 +60,4 @@ Last result: all six windows open with the expected controls.
   search snippet/regex visual typing still needs a manual pass.
 - 200% display scaling is not available in this environment; 144% has been
   checked. Review `Settings_Layout` and dialog templates on a 200% machine.
-- Personal CI is configured but has not yet run on GitHub.
+- Backup and theme import/export use the Windows file picker, not matepath.
