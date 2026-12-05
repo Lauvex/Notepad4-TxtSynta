@@ -569,9 +569,9 @@ std::wstring ResolveWebDAVRoot(const WebDAVSettings &settings, LPCWSTR passwordO
 		webdavCachedRoot = base;
 		return webdavCachedRoot;
 	}
-	webdavCachedBase = base;
-	webdavCachedRoot = child;
-	return webdavCachedRoot;
+	// A transient network failure must not pin the cache to a folder that may
+	// not exist; the next attempt should probe again.
+	return child;
 }
 
 bool TransferWebDAV(const WebDAVSettings &settings, LPCWSTR localPath, LPCWSTR remoteKey, bool upload,
@@ -1293,12 +1293,28 @@ void ShowArchivePreview(HWND dialog, ConfigManagerContext &context, int index) {
 		if (offset + length > archive.size()) break;
 		const LPCWSTR name = fileIndex < std::size(ConfigFileNames) ? ConfigFileNames[fileIndex] : L"(unknown)";
 		std::wstring status = [&]() -> std::wstring {
-			WCHAR currentPath[MAX_PATH]{};
-			if (!*configDir || !PathCombineW(currentPath, configDir, name)) return LocalText(L"New", L"新增");
 			std::vector<unsigned char> current;
-			if (!ReadAllBytes(currentPath, current, MaxConfigArchiveSize)) return LocalText(L"New", L"新增");
-			if (current.size() == length && std::memcmp(current.data(), archive.data() + offset, length) == 0) {
+			bool hasCurrent = false;
+			if (fileIndex == SyntaxConfigIndex) {
+				// The syntax entry is a bundle of overrides/custom files, not a
+				// file named SyntaxConfigs in the Config directory.
+				hasCurrent = BuildSyntaxBackup(configDir, current);
+			} else {
+				WCHAR currentPath[MAX_PATH]{};
+				hasCurrent = *configDir && PathCombineW(currentPath, configDir, name)
+					&& ReadAllBytes(currentPath, current, MaxConfigArchiveSize);
+			}
+			if (!hasCurrent) {
+				return fileIndex == SyntaxConfigIndex
+					? LocalText(L"Unreadable", L"无法读取")
+					: LocalText(L"New", L"新增");
+			}
+			if (current.size() == length && (length == 0
+				|| std::memcmp(current.data(), archive.data() + offset, length) == 0)) {
 				return LocalText(L"Unchanged", L"相同");
+			}
+			if (fileIndex == SyntaxConfigIndex) {
+				return LocalText(L"Changed (syntax bundle)", L"修改（语法配置包）");
 			}
 			WCHAR lineCount[64]{};
 			swprintf_s(lineCount, LocalText(L"Changed (lines %zu to %zu)", L"修改（行 %zu 到 %zu）"),
