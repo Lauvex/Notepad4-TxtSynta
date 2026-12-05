@@ -426,6 +426,9 @@ void Refresh(HWND hwnd, SearchContext &ctx, const GlobalSearchResult *previous =
 	}
 	SendMessageW(tree, WM_SETREDRAW, TRUE, 0);
 	InvalidateRect(tree, nullptr, TRUE);
+	WCHAR title[128]{};
+	swprintf_s(title, ctx.chinese ? L"全局搜索 — %zu 项" : L"Global Search — %zu results", ctx.entries.size());
+	SetWindowTextW(hwnd, title);
 	const HTREEITEM first = TreeView_GetRoot(tree);
 	for (HTREEITEM group = first; group; group = TreeView_GetNextSibling(tree, group)) {
 		TreeView_SetItemState(tree, group, TVIS_BOLD, TVIS_BOLD);
