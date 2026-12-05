@@ -676,6 +676,24 @@ static void ResizeSettingsSearch(HWND dialog) noexcept {
 		rect.right - rect.left, height, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+static int Settings_ButtonWidth(HWND dialog, int id, int minimum) noexcept {
+	WCHAR text[128]{};
+	GetDlgItemTextW(dialog, id, text, COUNTOF(text));
+	const UINT dpi = GetWindowDPI(dialog);
+	int width = MulDiv(minimum, dpi, USER_DEFAULT_SCREEN_DPI);
+	if (*text) {
+		HDC dc = GetDC(dialog);
+		HGDIOBJ oldFont = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(dialog, WM_GETFONT, 0, 0)));
+		SIZE size{};
+		if (GetTextExtentPoint32W(dc, text, lstrlenW(text), &size)) {
+			width = std::max(width, static_cast<int>(size.cx) + MulDiv(28, dpi, USER_DEFAULT_SCREEN_DPI));
+		}
+		SelectObject(dc, oldFont);
+		ReleaseDC(dialog, dc);
+	}
+	return width;
+}
+
 // The settings window is resizable: the tree keeps a readable width, the form
 // takes the remaining space, and the action row stays pinned to the bottom.
 static void Settings_Layout(HWND dialog) noexcept {
@@ -703,9 +721,9 @@ static void Settings_Layout(HWND dialog) noexcept {
 		std::max(MulDiv(120, dpi, USER_DEFAULT_SCREEN_DPI), clientWidth - queryX - pad), row, flags);
 
 	const int buttonY = std::max(pad + row + gap, clientHeight - pad - buttonHeight);
-	const int resetWidth = MulDiv(130, dpi, USER_DEFAULT_SCREEN_DPI);
-	const int categoryWidth = MulDiv(180, dpi, USER_DEFAULT_SCREEN_DPI);
-	const int closeWidth = MulDiv(80, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int resetWidth = Settings_ButtonWidth(dialog, IDC_RESET_ALL, 100);
+	const int categoryWidth = Settings_ButtonWidth(dialog, IDC_SETTINGS_RESET_CATEGORY, 140);
+	const int closeWidth = Settings_ButtonWidth(dialog, IDCANCEL, 60);
 	SetWindowPos(GetDlgItem(dialog, IDC_RESET_ALL), nullptr, pad, buttonY, resetWidth, buttonHeight, flags);
 	SetWindowPos(GetDlgItem(dialog, IDC_SETTINGS_RESET_CATEGORY), nullptr,
 		pad + resetWidth + gap, buttonY, categoryWidth, buttonHeight, flags);

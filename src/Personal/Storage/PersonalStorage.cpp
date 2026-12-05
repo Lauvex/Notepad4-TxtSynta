@@ -1128,6 +1128,23 @@ void RefreshVersionHistory(HWND dialog, ConfigManagerContext &context) {
 	EnableWindow(GetDlgItem(dialog, IDC_CONFIG_DELETE_VERSION), !context.versions.empty());
 }
 
+void ShowVersionDetails(HWND dialog, ConfigManagerContext &context, int index) {
+	if (index < 0 || static_cast<size_t>(index) >= context.versions.size()) return;
+	WCHAR label[256]{};
+	SendDlgItemMessageW(dialog, IDC_CONFIG_VERSIONS, LB_GETTEXT, index, reinterpret_cast<LPARAM>(label));
+	WCHAR status[320]{};
+	if (!IsCloudHistory(dialog)) {
+		WCHAR folder[MAX_PATH]{}, path[MAX_PATH]{};
+		LARGE_INTEGER size{};
+		if (PersonalStorage_GetDataFolder(folder, BackupFolder, false)
+			&& PathCombineW(path, folder, context.versions[static_cast<size_t>(index)].c_str())
+			&& GetFileSizeEx(path, &size)) {
+			swprintf_s(status, L"%s · %.1f MB", label, static_cast<double>(size.QuadPart) / (1024.0 * 1024.0));
+		}
+	}
+	SetDlgItemTextW(dialog, IDC_CONFIG_HISTORY_STATUS, *status ? status : label);
+}
+
 void DeleteSelectedVersion(HWND dialog, ConfigManagerContext &context) {
 	const HWND list = GetDlgItem(dialog, IDC_CONFIG_VERSIONS);
 	const int index = ListBox_GetCurSel(list);
@@ -1369,9 +1386,10 @@ INT_PTR CALLBACK ConfigManagerDialogProc(HWND dialog, UINT message, WPARAM wPara
 		return TRUE;
 	case IDC_CONFIG_VERSIONS:
 		if (HIWORD(wParam) == LBN_SELCHANGE) {
-			const bool selected = SendDlgItemMessageW(dialog, IDC_CONFIG_VERSIONS, LB_GETCURSEL, 0, 0) >= 0;
-			EnableWindow(GetDlgItem(dialog, IDC_CONFIG_RESTORE_VERSION), selected);
-			EnableWindow(GetDlgItem(dialog, IDC_CONFIG_DELETE_VERSION), selected);
+			const int index = static_cast<int>(SendDlgItemMessageW(dialog, IDC_CONFIG_VERSIONS, LB_GETCURSEL, 0, 0));
+			EnableWindow(GetDlgItem(dialog, IDC_CONFIG_RESTORE_VERSION), index >= 0);
+			EnableWindow(GetDlgItem(dialog, IDC_CONFIG_DELETE_VERSION), index >= 0);
+			if (index >= 0) ShowVersionDetails(dialog, context, index);
 		}
 		return TRUE;
 	case IDC_CONFIG_DELETE_VERSION:
