@@ -5,6 +5,11 @@ on:
     branches:
       - 'personal/**'
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: personal-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -17,6 +22,7 @@ jobs:
   build:
     name: Release x64
     runs-on: windows-2022
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
