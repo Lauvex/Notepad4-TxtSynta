@@ -1300,7 +1300,8 @@ bool PickBackupFile(HWND dialog, LPWSTR path, bool exporting) {
 	picker.lpstrFile = path;
 	picker.nMaxFile = MAX_PATH;
 	picker.lpstrInitialDir = folder;
-	picker.lpstrFilter = L"Notepad4 settings (*.n4cfg)\0*.n4cfg\0\0";
+	picker.lpstrFilter = LocalText(L"Notepad4 settings (*.n4cfg)\0*.n4cfg\0\0",
+		L"Notepad4 设置 (*.n4cfg)\0*.n4cfg\0\0");
 	picker.lpstrDefExt = L"n4cfg";
 	picker.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | (exporting ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
 	DialogHook_Start(DialogRefData_CenterParent);

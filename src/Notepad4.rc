@@ -650,7 +650,7 @@ BEGIN
 			BEGIN
 				MENUITEM "&System Language",		IDM_LANG_USER_DEFAULT
 				MENUITEM "English",					IDM_LANG_ENGLISH_US
-				MENUITEM "中文(简体)",				IDM_LANG_CHINESE_SIMPLIFIED
+				MENUITEM "Chinese (Simplified)",		IDM_LANG_CHINESE_SIMPLIFIED
 			END
 #endif
 		END

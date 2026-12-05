@@ -558,8 +558,14 @@ static void ShowPersonalGuide(HWND hwnd) noexcept {
 		  L"• 在分组菜单中，从“设置 → 主题风格”切换配色，从“文档 → 语法高亮”选择原有的语法和配色配置。\n"
 		  L"• Ctrl+Shift+Q 打开全局搜索；右侧“...”打开搜索选项。Ctrl+Alt+PageUp / PageDown 切换标签；Ctrl+Shift+F4 关闭标签。状态栏编码可直接点击修改。\n"
 		  L"• 标签页右键“打开所在文件夹”遵循“设置 → 使用 matepath 打开文件夹”；关闭该选项时使用资源管理器。\n\n"
-		  L"• 恢复设置时可选择本地归档或 WebDAV，并勾选要恢复的配置；备份窗口只管理版本，不提供差异预览。\n"
-		  L"数据目录：文档\\Notepad4-TxtSyntax\\（Config、Backups、Exports、Recovery）。下载新版后会自动读取这里已有的设置。\n"
+		  L"• 恢复设置时可选择本地归档或 WebDAV，并勾选要恢复的配置；备份窗口只管理版本，不提供差异预览。\n\n"
+		  L"所有个人数据默认位于文档目录：\n"
+		  L"  文档\\Notepad4-TxtSyntax\\\n"
+		  L"    Config\\：Notepad4.ini、Personal.ini、matepath.ini、主题配置\n"
+		  L"    Backups\\Settings\\：.n4cfg 备份、Cloud.receipt\n"
+		  L"    Exports\\：手动导出的 .n4cfg\n"
+		  L"    Recovery\\：恢复和同步使用的临时文件\n"
+		  L"下载新版后会自动读取这里已有的设置。\n"
 		  L"以后可从“帮助 → 个人版功能与设置”再次打开本说明。"
 		: L"Personal Edition Features and Settings\n\n"
 		  L"• TXT Syntax is the default for .txt; the official Plain Text scheme remains available. The initial theme is official light.\n"
@@ -569,8 +575,14 @@ static void ShowPersonalGuide(HWND hwnd) noexcept {
 		  L"• In the grouped menu, find themes under Settings and the built-in schemes under Document > Syntax Highlighting.\n"
 		  L"• Ctrl+Shift+Q opens Global Search; use the ... button for search options. Ctrl+Alt+PageUp / PageDown switches tabs. Ctrl+Shift+F4 closes the current tab. Click the encoding in the status bar to change it.\n"
 		  L"• The tab context menu's Open Containing Folder honors Settings > Open Folder with matepath; turn it off to use Explorer.\n\n"
-		  L"• Choose a local archive or WebDAV, then select the settings to restore. The backup window manages versions only; it has no diff preview.\n"
-		  L"Data folder: Documents\\Notepad4-TxtSyntax\\ (Config, Backups, Exports, Recovery). New downloads automatically reuse these settings.\n"
+		  L"• Choose a local archive or WebDAV, then select the settings to restore. The backup window manages versions only; it has no diff preview.\n\n"
+		  L"All personal data defaults to this Documents folder:\n"
+		  L"  Documents\\Notepad4-TxtSyntax\\\n"
+		  L"    Config\\: Notepad4.ini, Personal.ini, matepath.ini, theme settings\n"
+		  L"    Backups\\Settings\\: .n4cfg backups and Cloud.receipt\n"
+		  L"    Exports\\: manually exported .n4cfg files\n"
+		  L"    Recovery\\: temporary restore and sync files\n"
+		  L"New downloads automatically reuse the settings already stored here.\n"
 		  L"Use Help > Personal Edition Features and Settings to open this again.";
 	MSGBOXPARAMSW box{sizeof(box)};
 	box.hwndOwner = hwnd;
@@ -889,10 +901,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 	startupSessionActive = 0;
 	startupTabFiles.clear();
 	startupLock.Release();
-	if (personalGuideVersion < 1) {
+	if (personalGuideVersion < 2) {
 		ShowPersonalGuide(hwndMain);
 		if (CreateIniFile(szIniFile)) {
-			personalGuideVersion = 1;
+			personalGuideVersion = 2;
 			PersonalSettings_SaveCurrent();
 		}
 	}
@@ -7173,7 +7185,7 @@ void FindIniFile() noexcept {
 	WCHAR configDir[MAX_PATH]{};
 	if (PersonalStorage_GetDataFolder(configDir, L"Config", true)) {
 		WCHAR directory[MAX_PATH]{};
-		PersonalStorage_GetDataFolder(directory, L"Backups", true);
+		PersonalStorage_GetDataFolder(directory, L"Backups\\Settings", true);
 		PersonalStorage_GetDataFolder(directory, L"Exports", true);
 		PersonalStorage_GetDataFolder(directory, L"Recovery", true);
 		PathCombineW(szIniFile, configDir, L"Notepad4.ini");

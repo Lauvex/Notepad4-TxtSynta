@@ -35,6 +35,23 @@ contain small integration hooks marked with `// Personal:`.
 - `build/Personal.props` owns personal source globs, theme copies and default
   config copies; `Notepad4.vcxproj` only imports it.
 
+## Data layout
+
+All personal runtime data defaults to the current user's Documents folder. The
+application creates the folders on first use; `Config` is the only writable
+configuration location and `Backups\Settings` is the local backup archive.
+
+```text
+Documents\Notepad4-TxtSyntax\
+  Config\                    Notepad4.ini, Personal.ini, matepath.ini, theme INI files
+  Backups\Settings\          *.n4cfg backups and Cloud.receipt
+  Exports\                   manually exported *.n4cfg files
+  Recovery\                  temporary restore and WebDAV sync files
+```
+
+`tree.txt` in the user's reference folder is documentation only and is not
+created by the application.
+
 ## Rules
 
 - New personal source files live under this directory and are picked up by

@@ -26,7 +26,7 @@ Last result: all six windows open with the expected controls.
 
 ## Manual checks
 
-- Settings: resize window, restart, size is restored; inline tab width / autosave
+- Settings: the window keeps its fixed layout; inline tab width / autosave
   interval / long-line column / column-wrap values accept 1..limit and reject
   invalid values.
 - WebDAV: URL presets, password show/hide, optional proxy field, inline test
@@ -39,6 +39,13 @@ Last result: all six windows open with the expected controls.
   `|` or `\` must survive a restart through the escaped `SearchHistory` value.
 - WebDAV: a connection test against an unreachable URL must return an error
   (it may take the network timeout) instead of crashing the process.
+- Data layout: after first launch, `Documents\Notepad4-TxtSyntax` contains
+  `Config` (Notepad4.ini, Personal.ini, matepath.ini, theme INIs),
+  `Backups\Settings`, `Exports` and `Recovery`; no personal settings are
+  written to the program directory or `%LOCALAPPDATA%` in the normal case.
+- Language: switch the UI to English and open the six windows; no Chinese
+  remains except user-provided theme names. Switch back and verify the Chinese
+  resources still load.
 
 ## Known limits
 

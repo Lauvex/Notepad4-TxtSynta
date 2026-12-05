@@ -275,10 +275,12 @@ static void ThemeEditor_DeleteSlot(HWND dialog, ThemeEditorContext &context) noe
 	ThemeEditor_LoadSelection(dialog, context);
 }
 
-static bool PickThemeFile(HWND owner, bool save, WCHAR *path, DWORD capacity) noexcept {
+static bool PickThemeFile(HWND owner, bool save, bool chinese, WCHAR *path, DWORD capacity) noexcept {
 	OPENFILENAMEW picker{sizeof(picker)};
 	picker.hwndOwner = owner;
-	picker.lpstrFilter = L"Theme INI (*.ini)\0*.ini\0All files (*.*)\0*.*\0";
+	picker.lpstrFilter = chinese
+		? L"主题 INI (*.ini)\0*.ini\0所有文件 (*.*)\0*.*\0"
+		: L"Theme INI (*.ini)\0*.ini\0All files (*.*)\0*.*\0";
 	picker.lpstrFile = path;
 	picker.nMaxFile = capacity;
 	picker.lpstrDefExt = L"ini";
@@ -288,7 +290,7 @@ static bool PickThemeFile(HWND owner, bool save, WCHAR *path, DWORD capacity) no
 
 static void ThemeEditor_ImportTheme(HWND dialog, ThemeEditorContext &context) noexcept {
 	WCHAR source[MAX_PATH]{};
-	if (!PickThemeFile(dialog, false, source, COUNTOF(source))) return;
+	if (!PickThemeFile(dialog, false, context.chinese, source, COUNTOF(source))) return;
 	HMENU menu = CreatePopupMenu();
 	if (!menu) return;
 	for (int slot = StyleTheme_Custom1; slot <= StyleTheme_Custom3; ++slot) {
@@ -344,7 +346,7 @@ static void ThemeEditor_ExportTheme(HWND dialog, ThemeEditorContext &context) no
 	}
 	WCHAR target[MAX_PATH]{};
 	lstrcpynW(target, source, COUNTOF(target));
-	if (!PickThemeFile(dialog, true, target, COUNTOF(target))) return;
+	if (!PickThemeFile(dialog, true, context.chinese, target, COUNTOF(target))) return;
 	if (lstrcmpiW(source, target) == 0) return;
 	if (!CopyFileW(source, target, FALSE)) {
 		ShowCenteredMessageBox(dialog, context.chinese ? L"导出主题失败。" : L"Could not export the theme.",
