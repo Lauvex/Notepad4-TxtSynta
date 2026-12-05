@@ -10,7 +10,7 @@ contain small integration hooks marked with `// Personal:`.
 | `Theme/` | Theme presets, palette loading, theme editor, import/export, dialog chrome; `ThemeStyles.inl` holds personal default-style/inheritance logic included by `Styles.cpp`. |
 | `Search/` | Global search window, result collection, options and persistence. |
 | `Storage/` | Local/WebDAV backup, restore archive, credentials, config manager. |
-| `Syntax/` | Legacy syntax override/binding compatibility. |
+| `Syntax/` | Legacy syntax override/binding compatibility; `StyleSyntax.inl` holds personal syntax-scheme integration included by `Styles.cpp`. |
 | `Resources/` | Personal dialogs, strings, resource IDs; included by the official rc files. |
 | `PersonalCommands.inl` | Thin command entry included by `MsgCommand`. |
 
