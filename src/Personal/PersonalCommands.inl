@@ -27,6 +27,10 @@ static bool Personal_HandleCommand(HWND hwnd, UINT command) noexcept {
 		PersonalSettings_SaveCurrent();
 		return true;
 	case IDM_PERSONAL_TABS:
+		if (selectedPopup) {
+			bPendingTabsToggle = true;
+			return true;
+		}
 		if (!bPersonalTabs) {
 			bPersonalTabs = true;
 			Tabs_Initialize();

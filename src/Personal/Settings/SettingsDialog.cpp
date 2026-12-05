@@ -277,9 +277,9 @@ bool SettingsDialog_KeepMenuOpen(UINT command) noexcept {
 	switch (command) {
 	case IDM_VIEW_MENU:
 	case IDM_VIEW_ALWAYSONTOP:
-	case IDM_PERSONAL_TABS:
 		return false;
 	case IDM_PERSONAL_MENU_LAYOUT:
+	case IDM_PERSONAL_TABS:
 		return true;
 	default:
 		return Settings_IsSwitch(command);

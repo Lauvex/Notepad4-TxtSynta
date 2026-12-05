@@ -89,6 +89,7 @@ static void Chrome_ApplyTheme() noexcept;
 static void Chrome_DrawMenuBar() noexcept;
 static bool bPersonalMenuLayout;
 static bool bPendingMenuLayout;
+static bool bPendingTabsToggle;
 static void Personal_ApplyPendingMenuLayout(HWND hwnd) noexcept;
 static bool bPersonalTabs;
 static bool bPersonalSearch;
