@@ -159,10 +159,14 @@ static void ThemeEditor_RefreshChoices(HWND dialog, ThemeEditorContext &context)
 static void ThemeEditor_LoadSelection(HWND dialog, ThemeEditorContext &context) noexcept {
 	context.Load();
 	const bool editable = StyleTheme_IsCustom(np2StyleTheme);
-	for (int id : {IDC_THEME_HEX, IDC_THEME_PICK, IDC_THEME_OPEN_INI, IDC_THEME_DELETE, IDC_THEME_NAME}) {
+	for (int id : {IDC_THEME_HEX, IDC_THEME_PICK, IDC_THEME_OPEN_INI, IDC_THEME_DELETE, IDC_THEME_NAME, IDC_THEME_RESET}) {
 		EnableWindow(GetDlgItem(dialog, id), editable);
 	}
 	EnableWindow(GetDlgItem(dialog, IDC_THEME_COPY), !editable);
+	// Built-in presets that are generated in code have no INI to export.
+	const LPCWSTR exportPath = ThemePreset_GetPath(np2StyleTheme, !StyleTheme_IsCustom(np2StyleTheme));
+	EnableWindow(GetDlgItem(dialog, IDC_THEME_EXPORT),
+		exportPath && *exportPath && PathFileExistsW(exportPath));
 	SetDlgItemTextW(dialog, IDC_THEME_NAME, context.name);
 	SetDlgItemTextW(dialog, IDOK, editable ? (context.chinese ? L"保存" : L"Save") : (context.chinese ? L"应用" : L"Apply"));
 	const int row = static_cast<int>(SendDlgItemMessageW(dialog, IDC_THEME_COLORS, LB_GETCURSEL, 0, 0));
