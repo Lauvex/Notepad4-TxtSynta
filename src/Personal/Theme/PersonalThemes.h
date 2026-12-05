@@ -51,8 +51,7 @@ inline constexpr ChromeColorSetting chromeColorSettings[] = {
 	{L"Toolbar", &ChromePalette::toolbar}, {L"Tabs", &ChromePalette::tabs},
 	{L"Status", &ChromePalette::status}, {L"Text", &ChromePalette::text},
 	{L"Border", &ChromePalette::border}, {L"Hover", &ChromePalette::hover},
-	{L"PopupSelection", &ChromePalette::popupSelection}, {L"Dialog", &ChromePalette::dialog},
-	{L"DialogField", &ChromePalette::dialogField},
+	{L"PopupSelection", &ChromePalette::popupSelection},
 };
 ChromePalette Chrome_GetPalette() noexcept;
 ChromePalette Chrome_GetEditablePalette() noexcept;

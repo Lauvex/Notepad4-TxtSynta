@@ -42,7 +42,6 @@ constexpr ThemeEditorLabel interfaceColorNames[] = {
 	{L"Title bar", L"标题栏"}, {L"Menu", L"菜单"}, {L"Toolbar", L"工具栏"},
 	{L"Tabs", L"标签栏"}, {L"Status bar", L"状态栏"}, {L"Interface text", L"界面文字"},
 	{L"Borders", L"界面边框"}, {L"Hover", L"悬停背景"}, {L"Menu selection", L"菜单选中项"},
-	{L"Dialog background", L"对话框背景"}, {L"Dialog input field", L"对话框输入框"},
 };
 constexpr ThemeEditorLabel editorColorNames[] = {
 	{L"Editor text", L"编辑区文字"}, {L"Editor background", L"编辑区背景"},
