@@ -445,6 +445,7 @@ struct SettingsForm {
 	HFONT font;
 	int width, height, padding, rowHeight;
 	bool chinese;
+	int rows = 0;
 
 	HWND Add(LPCWSTR windowClass, LPCWSTR label, DWORD style, int id, int x, int w, int h) const {
 		const HWND control = CreateWindowExW(0, windowClass, label, WS_CHILD | WS_VISIBLE | style,
@@ -550,6 +551,7 @@ static void Settings_AddRows(SettingsForm &layout, HMENU menu, LPCWSTR query, LP
 			}
 		}
 		layout.height += layout.rowHeight;
+		++layout.rows;
 		if (detail) {
 			const int inset = layout.padding * 2;
 			const HDC dc = GetDC(layout.form);
@@ -579,11 +581,13 @@ static void Settings_Fill(HWND dialog) {
 	SettingsForm layout{form, reinterpret_cast<HFONT>(SendMessageW(dialog, WM_GETFONT, 0, 0)),
 		area.right, units.right, units.right, units.bottom, Settings_IsChinese()};
 	if (*query) {
-		SetDlgItemTextW(dialog, IDC_SETTINGS_HEADING, layout.chinese ? L"搜索结果" : L"Search results");
 		for (HTREEITEM root = TreeView_GetRoot(tree); root; root = TreeView_GetNextSibling(tree, root)) {
 			const HMENU menu = Settings_Category(tree, root, title, COUNTOF(title));
 			Settings_AddRows(layout, menu, query, title);
 		}
+		WCHAR heading[64]{};
+		swprintf_s(heading, layout.chinese ? L"搜索结果（%d 项）" : L"Search results (%d)", layout.rows);
+		SetDlgItemTextW(dialog, IDC_SETTINGS_HEADING, heading);
 	} else {
 		SetDlgItemTextW(dialog, IDC_SETTINGS_HEADING, title);
 		Settings_AddRows(layout, category, query, title);
@@ -624,8 +628,6 @@ static void Settings_ResetCategory(HWND dialog, HMENU menu) {
 	}
 }
 
-constexpr UINT ResizeSettingsSearchAfterDpiChange = WM_APP + 16;
-
 static void ResizeSettingsSearch(HWND dialog) noexcept {
 	const HWND edit = GetDlgItem(dialog, IDC_SETTINGS_QUERY);
 	RECT rect{}, label{};
@@ -638,8 +640,73 @@ static void ResizeSettingsSearch(HWND dialog) noexcept {
 		rect.right - rect.left, height, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+// The settings window is resizable: the tree keeps a readable width, the form
+// takes the remaining space, and the action row stays pinned to the bottom.
+static void Settings_Layout(HWND dialog) noexcept {
+	RECT client{};
+	GetClientRect(dialog, &client);
+	const int clientWidth = static_cast<int>(client.right);
+	const int clientHeight = static_cast<int>(client.bottom);
+	const UINT dpi = GetWindowDPI(dialog);
+	const int pad = MulDiv(8, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int gap = MulDiv(6, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int row = MulDiv(18, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int buttonHeight = MulDiv(17, dpi, USER_DEFAULT_SCREEN_DPI);
+	const HWND label = GetDlgItem(dialog, IDC_SETTINGS_QUERY_LABEL);
+	const HWND query = GetDlgItem(dialog, IDC_SETTINGS_QUERY);
+	const HWND tree = GetDlgItem(dialog, IDC_SETTINGS_TREE);
+	const HWND heading = GetDlgItem(dialog, IDC_SETTINGS_HEADING);
+	const HWND form = GetDlgItem(dialog, IDC_SETTINGS_FORM);
+	if (!label || !query || !tree || !heading || !form) return;
+	constexpr UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
+
+	const int labelWidth = MulDiv(66, dpi, USER_DEFAULT_SCREEN_DPI);
+	SetWindowPos(label, nullptr, pad, pad, labelWidth, row, flags);
+	const int queryX = pad + labelWidth + gap;
+	SetWindowPos(query, nullptr, queryX, pad,
+		std::max(MulDiv(120, dpi, USER_DEFAULT_SCREEN_DPI), clientWidth - queryX - pad), row, flags);
+
+	const int buttonY = std::max(pad + row + gap, clientHeight - pad - buttonHeight);
+	const int resetWidth = MulDiv(110, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int categoryWidth = MulDiv(150, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int closeWidth = MulDiv(70, dpi, USER_DEFAULT_SCREEN_DPI);
+	SetWindowPos(GetDlgItem(dialog, IDC_RESET_ALL), nullptr, pad, buttonY, resetWidth, buttonHeight, flags);
+	SetWindowPos(GetDlgItem(dialog, IDC_SETTINGS_RESET_CATEGORY), nullptr,
+		pad + resetWidth + gap, buttonY, categoryWidth, buttonHeight, flags);
+	SetWindowPos(GetDlgItem(dialog, IDCANCEL), nullptr,
+		std::max(pad, clientWidth - pad - closeWidth), buttonY, closeWidth, buttonHeight, flags);
+
+	const int contentTop = pad + row + gap;
+	const int contentBottom = std::max(contentTop + MulDiv(60, dpi, USER_DEFAULT_SCREEN_DPI), buttonY - gap);
+	const int treeWidth = std::clamp(clientWidth / 3,
+		MulDiv(140, dpi, USER_DEFAULT_SCREEN_DPI), MulDiv(220, dpi, USER_DEFAULT_SCREEN_DPI));
+	SetWindowPos(tree, nullptr, pad, contentTop, treeWidth, contentBottom - contentTop, flags);
+
+	const int formX = pad + treeWidth + gap * 2;
+	const int formWidth = std::max(MulDiv(120, dpi, USER_DEFAULT_SCREEN_DPI), clientWidth - formX - pad);
+	SetWindowPos(heading, nullptr, formX, contentTop, formWidth, row, flags);
+	const int formY = contentTop + row + gap;
+	SetWindowPos(form, nullptr, formX, formY, formWidth,
+		std::max(MulDiv(60, dpi, USER_DEFAULT_SCREEN_DPI), contentBottom - formY), flags);
+	ResizeSettingsSearch(dialog);
+}
+
 static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
 	const HWND tree = GetDlgItem(dialog, IDC_SETTINGS_TREE);
+	if (message == WM_GETMINMAXINFO) {
+		auto *info = reinterpret_cast<MINMAXINFO *>(lParam);
+		const UINT dpi = GetWindowDPI(dialog);
+		info->ptMinTrackSize.x = MulDiv(470, dpi, USER_DEFAULT_SCREEN_DPI);
+		info->ptMinTrackSize.y = MulDiv(300, dpi, USER_DEFAULT_SCREEN_DPI);
+		return TRUE;
+	}
+	if (message == WM_SIZE) {
+		if (wParam != SIZE_MINIMIZED && GetWindowLongPtrW(dialog, DWLP_USER)) {
+			Settings_Layout(dialog);
+			Settings_Fill(dialog);
+		}
+		return TRUE;
+	}
 	if (message == WM_INITDIALOG) {
 		ResizeSettingsSearch(dialog);
 		const bool cn = Settings_IsChinese();
@@ -650,17 +717,15 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 			SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(menu));
 			TreeView_SelectItem(tree, TreeView_GetRoot(tree));
 		}
+		Settings_Layout(dialog);
 		CenterDlgInParent(dialog);
+		Settings_Fill(dialog);
 		return TRUE;
 	}
 	if (message == WM_DPICHANGED) {
-		PostMessageW(dialog, ResizeSettingsSearchAfterDpiChange, 0, 0);
-		return FALSE;
-	}
-	if (message == ResizeSettingsSearchAfterDpiChange) {
-		ResizeSettingsSearch(dialog);
+		Settings_Layout(dialog);
 		Settings_Fill(dialog);
-		return TRUE;
+		return FALSE;
 	}
 	if (message == WM_NCDESTROY) {
 		if (const auto menu = reinterpret_cast<HMENU>(GetWindowLongPtrW(dialog, DWLP_USER))) DestroyMenu(menu);
@@ -683,19 +748,10 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 		}
 		const auto *event = reinterpret_cast<const NMHDR *>(lParam);
 		if (event->idFrom != IDC_SETTINGS_TREE) return FALSE;
-		if (event->code == NM_CLICK && GetWindowTextLengthW(GetDlgItem(dialog, IDC_SETTINGS_QUERY))) {
-			const DWORD cursor = GetMessagePos();
-			TVHITTESTINFO hit{{GET_X_LPARAM(cursor), GET_Y_LPARAM(cursor)}};
-			ScreenToClient(tree, &hit.pt);
-			if (TreeView_HitTest(tree, &hit) == TreeView_GetSelection(tree) && (hit.flags & TVHT_ONITEM)) {
-				SetDlgItemTextW(dialog, IDC_SETTINGS_QUERY, L"");
-			}
-			return FALSE;
-		}
 		if (event->code != TVN_SELCHANGEDW) return FALSE;
-		if (GetWindowTextLengthW(GetDlgItem(dialog, IDC_SETTINGS_QUERY))) {
-			SetDlgItemTextW(dialog, IDC_SETTINGS_QUERY, L"");
-		} else Settings_Fill(dialog);
+		// Keep an active search query when the user clicks a category: the
+		// results stay global until the query is cleared explicitly.
+		Settings_Fill(dialog);
 		return TRUE;
 	}
 	if (message != WM_COMMAND) return FALSE;
