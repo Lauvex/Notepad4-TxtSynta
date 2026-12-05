@@ -28,8 +28,10 @@ contain small integration hooks marked with `// Personal:`.
   parent helper; the keyboard-shortcut overview lives in
   `src/Personal/Settings/KeyboardShortcuts.cpp`.
 - `src/Notepad4.cpp` is the largest remaining integration (~1086 changed
-  lines): menu/chrome, tab routing and settings wiring. Long-term target: 600
-  lines or less; new personal logic belongs in `src/Personal/`.
+  lines): menu/chrome, tab routing and settings wiring. The line count is a
+  health warning, not a rewrite target: keep personal blocks identifiable and
+  move code only when the boundary improves. New personal logic belongs in
+  `src/Personal/`.
 - `build/Personal.props` owns personal source globs, theme copies and default
   config copies; `Notepad4.vcxproj` only imports it.
 

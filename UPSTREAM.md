@@ -50,7 +50,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-upstream-drift
 
 以官方基线 `46405bb8` 为参照，发布前用上面的脚本记录：
 
-- `src/Notepad4.cpp` 是主要剩余偏离（当前约 +1047/−39，即约 1086 行）；长期目标收敛到 600 行以内，新增个人逻辑优先放 `src/Personal/`。
+- `src/Notepad4.cpp` 是主要剩余偏离（当前约 +1047/−39，即约 1086 行）。600 行只作为健康度预警线，不是强制搬迁目标；优先保证二开代码与官方代码可区分、钩子可定位，不为数字做无收益搬迁。
 - 次要结构例外：`src/Styles.cpp` 的个人主题样式加载与调色板编辑已通过 `src/Personal/Theme/ThemeStyles.inl`、`ThemePalette.inl` 隔离，个人方案覆盖逻辑已通过 `src/Personal/Syntax/StyleSyntax.inl` 隔离；快捷键汇总窗口已迁入 `src/Personal/Settings/KeyboardShortcuts.cpp`；`locale/Locale.sln` 有意只保留简体中文项目，恢复上游多语言时再同步。
 - 其他共享文件只允许钩子级改动；`resource.h` 当前只剩一行 include，`Notepad4.rc` 只剩个人菜单/快捷键钩子。
 - 新增/删除官方文件必须记录在接入清单中。
