@@ -89,6 +89,9 @@ void ApplyDialogTheme(HWND dialog) noexcept {
 		: (ctx && ctx->chinese ? L"搜索功能、文件或内容" : L"Search commands, files, or text")));
 	SetWindowTheme(query, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
 	SetWindowTheme(tree, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
+	if (HWND options = GetDlgItem(dialog, IDC_GLOBAL_OPTIONS)) {
+		SetWindowTheme(options, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
+	}
 	const auto colors = PersonalTheme_DialogColors();
 	TreeView_SetBkColor(tree, colors.field);
 	TreeView_SetTextColor(tree, colors.text);
@@ -99,6 +102,13 @@ void ApplyDialogTheme(HWND dialog) noexcept {
 
 bool Matches(const wchar_t *text, const std::wstring &query) noexcept {
 	return query.empty() || StrStrIW(text, query.c_str()) != nullptr;
+}
+
+// Search snippets and needles must use the document's code page, not the
+// process ANSI code page; Notepad4 can open files in other encodings.
+UINT DocumentEncoding() noexcept {
+	const UINT codePage = SciCall_GetCodePage();
+	return codePage == SC_CP_UTF8 ? CP_UTF8 : (codePage ? codePage : GetACP());
 }
 
 int FindFlags(const SearchContext &ctx) noexcept {
@@ -237,8 +247,7 @@ std::wstring LineSnippet(Sci_Position position) {
 	SciCall_GetTextRangeFull(&range);
 	const Sci_Position length = textEnd - start;
 	if (length <= 0) return {};
-	const UINT codePage = SciCall_GetCodePage();
-	const UINT encoding = codePage == SC_CP_UTF8 ? CP_UTF8 : GetACP();
+	const UINT encoding = DocumentEncoding();
 	const int chars = MultiByteToWideChar(encoding, 0, bytes, static_cast<int>(length), nullptr, 0);
 	if (chars <= 0) return {};
 	std::wstring text(static_cast<size_t>(chars), L'\0');
@@ -279,7 +288,7 @@ void AddOpenTabs(SearchContext &ctx, HWND tree, const std::wstring &query) {
 		int count = 0;
 		if (!query.empty() && tab.document && tab.document != restore.document) {
 			if (SciCall_GetDocPointer() != tab.document) SciCall_SetDocPointer(tab.document);
-			const UINT encoding = SciCall_GetCodePage() == SC_CP_UTF8 ? CP_UTF8 : GetACP();
+			const UINT encoding = DocumentEncoding();
 			const int bytes = WideCharToMultiByte(encoding, 0, query.c_str(), static_cast<int>(query.size()),
 				nullptr, 0, nullptr, nullptr);
 			if (bytes > 0) {
@@ -325,8 +334,7 @@ void AddOpenTabs(SearchContext &ctx, HWND tree, const std::wstring &query) {
 
 void AddTextMatches(SearchContext &ctx, HWND tree, const std::wstring &query) {
 	if (query.empty() || SciCall_GetLength() == 0) return;
-	const UINT codePage = SciCall_GetCodePage();
-	const UINT encoding = codePage == SC_CP_UTF8 ? CP_UTF8 : GetACP();
+	const UINT encoding = DocumentEncoding();
 	const int length = WideCharToMultiByte(encoding, 0, query.c_str(),
 		static_cast<int>(query.size()), nullptr, 0, nullptr, nullptr);
 	if (length <= 0) return;
@@ -626,12 +634,16 @@ INT_PTR CALLBACK SearchDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
 		ShowWindow(GetDlgItem(hwnd, IDOK), SW_HIDE);
 		ShowWindow(GetDlgItem(hwnd, IDCANCEL), SW_HIDE);
 		Refresh(hwnd, *ctx);
+		// Dialogs do not necessarily receive WM_SIZE after creation, so lay the
+		// query/options pair out explicitly instead of relying on the template.
+		SendMessageW(hwnd, WM_SIZE, SIZE_RESTORED, 0);
 		ApplyDialogTheme(hwnd);
 		SetFocus(GetDlgItem(hwnd, IDC_GLOBAL_QUERY));
 		return FALSE;
 	case WM_CTLCOLORDLG:
 	case WM_CTLCOLOREDIT:
 	case WM_CTLCOLORSTATIC:
+	case WM_CTLCOLORBTN:
 		return PersonalTheme_ControlColor(message, reinterpret_cast<HDC>(wParam));
 	case WM_SIZING:
 		if (ctx) ctx->manuallySized = true;
@@ -648,12 +660,29 @@ INT_PTR CALLBACK SearchDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
 		GetClientRect(hwnd, &client);
 		MapDialogRect(hwnd, &spacing);
 		const HWND query = GetDlgItem(hwnd, IDC_GLOBAL_QUERY);
+		const HWND options = GetDlgItem(hwnd, IDC_GLOBAL_OPTIONS);
 		const HWND tree = GetDlgItem(hwnd, IDC_GLOBAL_TREE);
 		if (!query || !tree) return FALSE;
 		const int height = GetSingleLineEditHeight(query);
+		RECT optionsRect{};
+		if (options) GetWindowRect(options, &optionsRect);
+		const int optionsWidth = options ? optionsRect.right - optionsRect.left : 0;
+		const int right = static_cast<int>(spacing.right);
+		const int optionsX = options
+			? std::max(right, static_cast<int>(client.right) - right - optionsWidth)
+			: static_cast<int>(client.right);
+		// Keep the query edit clear of the options button; the old full-width
+		// layout painted the edit over the "..." button on every resize.
+		const int queryWidth = options
+			? std::max(0, optionsX - right - right)
+			: std::max(0L, client.right - 2 * spacing.right);
+		SetWindowPos(query, nullptr, spacing.right, spacing.bottom, queryWidth, height, SWP_NOZORDER | SWP_NOACTIVATE);
+		if (options) {
+			SetWindowPos(options, nullptr, optionsX, spacing.bottom, optionsWidth, height,
+				SWP_NOZORDER | SWP_NOACTIVATE);
+		}
 		const int width = std::max(0L, client.right - 2 * spacing.right);
 		const int treeTop = spacing.bottom + spacing.top + height;
-		SetWindowPos(query, nullptr, spacing.right, spacing.bottom, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
 		SetWindowPos(tree, nullptr, spacing.right, treeTop, width,
 			std::max(0L, client.bottom - treeTop - spacing.bottom), SWP_NOZORDER | SWP_NOACTIVATE);
 		return TRUE;
@@ -675,6 +704,9 @@ INT_PTR CALLBACK SearchDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
 		}
 		return TRUE;
 	case WM_NOTIFY:
+		if (const LRESULT draw = PersonalTheme_DrawButton(reinterpret_cast<const NMHDR *>(lParam)); draw != -1) {
+			return draw;
+		}
 		if (ctx && reinterpret_cast<NMHDR *>(lParam)->idFrom == IDC_GLOBAL_TREE
 			&& reinterpret_cast<NMHDR *>(lParam)->code == TVN_GETINFOTIPW) {
 			auto *tip = reinterpret_cast<NMTVGETINFOTIPW *>(lParam);
