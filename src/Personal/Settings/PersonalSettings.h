@@ -13,6 +13,8 @@ struct PersonalSettingsValues {
 	bool backupOnExit = true;
 	bool webdavEnabled = true;
 	int guideVersion = 0;
+	bool searchMatchCase = false;
+	bool searchWholeWord = false;
 	WebDAVSettings webdav{};
 };
 

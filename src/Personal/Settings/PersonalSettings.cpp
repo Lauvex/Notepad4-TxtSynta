@@ -36,6 +36,8 @@ constexpr Entry entries[] = {
 	{L"WebDAVUser", Kind::String,
 		offsetof(PersonalSettingsValues, webdav) + offsetof(WebDAVSettings, user), false, L"", 128},
 	{L"PersonalGuideVersion", Kind::Int, offsetof(PersonalSettingsValues, guideVersion), false, nullptr, 0, 0},
+	{L"GlobalSearchMatchCase", Kind::Bool, offsetof(PersonalSettingsValues, searchMatchCase), false, nullptr, 0},
+	{L"GlobalSearchWholeWord", Kind::Bool, offsetof(PersonalSettingsValues, searchWholeWord), false, nullptr, 0},
 };
 
 bool PersonalIniPath(LPCWSTR legacyIniPath, LPWSTR path, int capacity) noexcept {

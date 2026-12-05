@@ -154,6 +154,10 @@ static void PersonalSettings_SaveCurrent() noexcept {
 	values.backupOnExit = backupSettingsOnExit;
 	values.webdavEnabled = bPersonalWebDAV;
 	values.guideVersion = personalGuideVersion;
+	bool searchCase = false, searchWhole = false;
+	GlobalSearch_GetOptions(searchCase, searchWhole);
+	values.searchMatchCase = searchCase;
+	values.searchWholeWord = searchWhole;
 	values.webdav = webdavSettings;
 	PersonalSettings_Save(szIniFile, values);
 }
@@ -734,6 +738,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 		backupSettingsOnExit = personal.backupOnExit;
 		bPersonalWebDAV = personal.webdavEnabled;
 		personalGuideVersion = personal.guideVersion;
+		GlobalSearch_SetOptions(personal.searchMatchCase, personal.searchWholeWord);
 		webdavSettings = personal.webdav;
 	}
 	ParseCommandLine();
@@ -6082,6 +6087,7 @@ void LoadSettings() noexcept {
 		backupSettingsOnExit = personal.backupOnExit;
 		bPersonalWebDAV = personal.webdavEnabled;
 		personalGuideVersion = personal.guideVersion;
+		GlobalSearch_SetOptions(personal.searchMatchCase, personal.searchWholeWord);
 		webdavSettings = personal.webdav;
 	}
 	bShowToolbar = section.GetBool(L"ShowToolbar", true);

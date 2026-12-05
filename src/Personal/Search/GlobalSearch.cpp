@@ -60,6 +60,8 @@ struct SearchContext {
 
 HWND searchWindow = nullptr;
 SearchContext *searchContext = nullptr;
+bool g_searchMatchCase = false;
+bool g_searchWholeWord = false;
 
 void ApplyDialogTheme(HWND dialog) noexcept {
 	const bool dark = StyleTheme_IsDark(np2StyleTheme);
@@ -438,26 +440,37 @@ void ActivateSelection(HWND hwnd, SearchContext &ctx) {
 	}
 }
 
+void ShowSearchOptions(HWND owner, POINT point) {
+	SearchContext *ctx = searchContext;
+	if (!ctx) return;
+	HMENU menu = CreatePopupMenu();
+	if (!menu) return;
+	AppendMenuW(menu, MF_STRING | (ctx->matchCase ? MF_CHECKED : 0), 1,
+		ctx->chinese ? L"区分大小写" : L"Match case");
+	AppendMenuW(menu, MF_STRING | (ctx->wholeWord ? MF_CHECKED : 0), 2,
+		ctx->chinese ? L"全词匹配" : L"Whole word");
+	const UINT selected = TrackPopupMenu(menu,
+		TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, point.x, point.y, 0, owner, nullptr);
+	DestroyMenu(menu);
+	if (selected == 1) {
+		ctx->matchCase = !ctx->matchCase;
+		g_searchMatchCase = ctx->matchCase;
+	} else if (selected == 2) {
+		ctx->wholeWord = !ctx->wholeWord;
+		g_searchWholeWord = ctx->wholeWord;
+	} else {
+		return;
+	}
+	if (searchWindow) Refresh(searchWindow, *ctx);
+}
+
 LRESULT CALLBACK QuerySubclassProc(HWND edit, UINT message, WPARAM wParam, LPARAM lParam,
 	UINT_PTR subclassId, DWORD_PTR refData) noexcept {
 	UNREFERENCED_PARAMETER(refData);
 	if (message == WM_CONTEXTMENU && searchContext) {
-		SearchContext &ctx = *searchContext;
 		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
 		if (point.x == -1 && point.y == -1) GetCursorPos(&point);
-		HMENU menu = CreatePopupMenu();
-		if (!menu) return 0;
-		AppendMenuW(menu, MF_STRING | (ctx.matchCase ? MF_CHECKED : 0), 1,
-			ctx.chinese ? L"区分大小写" : L"Match case");
-		AppendMenuW(menu, MF_STRING | (ctx.wholeWord ? MF_CHECKED : 0), 2,
-			ctx.chinese ? L"全词匹配" : L"Whole word");
-		const UINT selected = TrackPopupMenu(menu,
-			TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, point.x, point.y, 0, edit, nullptr);
-		DestroyMenu(menu);
-		if (selected == 1) ctx.matchCase = !ctx.matchCase;
-		else if (selected == 2) ctx.wholeWord = !ctx.wholeWord;
-		else return 0;
-		if (searchWindow) Refresh(searchWindow, ctx);
+		ShowSearchOptions(edit, point);
 		return 0;
 	}
 	if (message == WM_NCDESTROY) RemoveWindowSubclass(edit, QuerySubclassProc, subclassId);
@@ -605,6 +618,12 @@ INT_PTR CALLBACK SearchDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
 			if (!SetTimer(hwnd, 1, 140, nullptr)) Refresh(hwnd, *ctx);
 			return TRUE;
 		}
+		if (LOWORD(wParam) == IDC_GLOBAL_OPTIONS) {
+			RECT rect{};
+			GetWindowRect(GetDlgItem(hwnd, IDC_GLOBAL_OPTIONS), &rect);
+			ShowSearchOptions(hwnd, POINT{rect.left, rect.bottom});
+			return TRUE;
+		}
 		if (LOWORD(wParam) == IDOK) {
 			ActivateSelection(hwnd, *ctx);
 			return TRUE;
@@ -628,6 +647,20 @@ INT_PTR CALLBACK SearchDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
 
 } // namespace
 
+void GlobalSearch_SetOptions(bool matchCase, bool wholeWord) noexcept {
+	g_searchMatchCase = matchCase;
+	g_searchWholeWord = wholeWord;
+	if (searchContext) {
+		searchContext->matchCase = matchCase;
+		searchContext->wholeWord = wholeWord;
+	}
+}
+
+void GlobalSearch_GetOptions(bool &matchCase, bool &wholeWord) noexcept {
+	matchCase = g_searchMatchCase;
+	wholeWord = g_searchWholeWord;
+}
+
 void GlobalSearch_Show(HINSTANCE resources, HWND owner, const HMENU &menu,
 	const MRUList &recentFiles, GlobalSearchTabProvider tabProvider,
 	GlobalSearchActionHandler handler, void *handlerContext) {
@@ -647,6 +680,8 @@ void GlobalSearch_Show(HINSTANCE resources, HWND owner, const HMENU &menu,
 	for (wchar_t ch : first) {
 		if (ch >= 0x2e80) context->chinese = true;
 	}
+	context->matchCase = g_searchMatchCase;
+	context->wholeWord = g_searchWholeWord;
 	searchWindow = CreateThemedDialogParam(resources, MAKEINTRESOURCE(IDD_GLOBAL_SEARCH), owner,
 		SearchDialogProc, reinterpret_cast<LPARAM>(context));
 	if (!searchWindow) {

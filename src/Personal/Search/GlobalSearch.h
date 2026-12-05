@@ -29,5 +29,7 @@ using GlobalSearchTabProvider = std::vector<GlobalSearchTab> (*)(void *context);
 void GlobalSearch_Show(HINSTANCE resources, HWND owner, const HMENU &menu,
 	const MRUList &recentFiles, GlobalSearchTabProvider tabProvider,
 	GlobalSearchActionHandler handler, void *context);
+void GlobalSearch_SetOptions(bool matchCase, bool wholeWord) noexcept;
+void GlobalSearch_GetOptions(bool &matchCase, bool &wholeWord) noexcept;
 bool GlobalSearch_HandleMessage(MSG *message) noexcept;
 void GlobalSearch_ApplyTheme() noexcept;
