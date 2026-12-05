@@ -50,6 +50,10 @@ struct SearchContext {
 	bool matchCase = false;
 	bool wholeWord = false;
 	bool useRegex = false;
+	bool scopeMenu = true;
+	bool scopeTabs = true;
+	bool scopeText = true;
+	bool scopeRecent = true;
 	bool updating = false;
 	bool queryChanged = false;
 	bool manuallySized = false;
@@ -411,10 +415,10 @@ void Refresh(HWND hwnd, SearchContext &ctx, const GlobalSearchResult *previous =
 	ctx.menuGroups.clear();
 	ctx.entries.clear();
 	if (!query.empty()) {
-		AddMenuResults(ctx, tree, query);
-		AddOpenTabs(ctx, tree, query);
-		AddTextMatches(ctx, tree, query);
-		AddRecentFiles(ctx, tree, query);
+		if (ctx.scopeMenu) AddMenuResults(ctx, tree, query);
+		if (ctx.scopeTabs) AddOpenTabs(ctx, tree, query);
+		if (ctx.scopeText) AddTextMatches(ctx, tree, query);
+		if (ctx.scopeRecent) AddRecentFiles(ctx, tree, query);
 		if (!TreeView_GetRoot(tree)) AddNode(tree, TVI_ROOT,
 			ctx.chinese ? L"没有找到匹配项" : L"No matching results", 0);
 	}
@@ -486,6 +490,15 @@ void ShowSearchOptions(HWND owner, POINT point) {
 		ctx->chinese ? L"全词匹配" : L"Whole word");
 	AppendMenuW(menu, MF_STRING | (ctx->useRegex ? MF_CHECKED : 0), 3,
 		ctx->chinese ? L"正则表达式" : L"Regular expression");
+	AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+	AppendMenuW(menu, MF_STRING | (ctx->scopeMenu ? MF_CHECKED : 0), 4,
+		ctx->chinese ? L"搜索菜单命令" : L"Search menu commands");
+	AppendMenuW(menu, MF_STRING | (ctx->scopeTabs ? MF_CHECKED : 0), 5,
+		ctx->chinese ? L"搜索已打开标签" : L"Search open tabs");
+	AppendMenuW(menu, MF_STRING | (ctx->scopeText ? MF_CHECKED : 0), 6,
+		ctx->chinese ? L"搜索当前文档内容" : L"Search current document");
+	AppendMenuW(menu, MF_STRING | (ctx->scopeRecent ? MF_CHECKED : 0), 7,
+		ctx->chinese ? L"搜索最近文件" : L"Search recent files");
 	const UINT selected = TrackPopupMenu(menu,
 		TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, point.x, point.y, 0, owner, nullptr);
 	DestroyMenu(menu);
@@ -498,6 +511,14 @@ void ShowSearchOptions(HWND owner, POINT point) {
 	} else if (selected == 3) {
 		ctx->useRegex = !ctx->useRegex;
 		g_searchRegex = ctx->useRegex;
+	} else if (selected == 4) {
+		ctx->scopeMenu = !ctx->scopeMenu;
+	} else if (selected == 5) {
+		ctx->scopeTabs = !ctx->scopeTabs;
+	} else if (selected == 6) {
+		ctx->scopeText = !ctx->scopeText;
+	} else if (selected == 7) {
+		ctx->scopeRecent = !ctx->scopeRecent;
 	} else {
 		return;
 	}
