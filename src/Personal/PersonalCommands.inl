@@ -109,7 +109,7 @@ static bool Personal_HandleCommand(HWND hwnd, UINT command) noexcept {
 		}
 		return true;
 	case IDM_PERSONAL_GUIDE:
-		ShowPersonalGuide(hwnd);
+		PersonalGuide_Show(hwnd);
 		return true;
 	default:
 		return false;

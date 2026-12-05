@@ -766,7 +766,7 @@ static void Settings_Layout(HWND dialog) noexcept {
 	const int pad = MulDiv(10, dpi, USER_DEFAULT_SCREEN_DPI);
 	const int gap = MulDiv(8, dpi, USER_DEFAULT_SCREEN_DPI);
 	const int row = MulDiv(20, dpi, USER_DEFAULT_SCREEN_DPI);
-	const int buttonHeight = MulDiv(20, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int buttonHeight = MulDiv(24, dpi, USER_DEFAULT_SCREEN_DPI);
 	const HWND label = GetDlgItem(dialog, IDC_SETTINGS_QUERY_LABEL);
 	const HWND query = GetDlgItem(dialog, IDC_SETTINGS_QUERY);
 	const HWND tree = GetDlgItem(dialog, IDC_SETTINGS_TREE);

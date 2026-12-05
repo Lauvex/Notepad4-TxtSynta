@@ -6,7 +6,7 @@ contain small integration hooks marked with `// Personal:`.
 | Module | Responsibility |
 | --- | --- |
 | `Tabs/` | Tab workspace, strip layout/painting, owner-drawn UI, tooltip/notice bar, tab session controller, inter-process open routing. |
-| `Settings/` | Menu layout, all-settings window, keyboard shortcut overview, Personal.ini schema, window size memory, reset logic. |
+| `Settings/` | Menu layout, all-settings window, personal guide dialog, keyboard shortcut overview, Personal.ini schema, window size memory, reset logic. |
 | `Theme/` | Theme presets, palette loading, theme editor, import/export, dialog chrome; `ThemeStyles.inl`/`ThemePalette.inl` hold personal default-style and palette-editor logic included by `Styles.cpp`. |
 | `Search/` | Global search window, result collection, options and persistence. |
 | `Storage/` | Local/WebDAV backup, restore archive, credentials, config manager. |

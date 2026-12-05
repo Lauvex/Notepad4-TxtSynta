@@ -26,9 +26,9 @@ Last result: all six windows open with the expected controls.
 
 ## Manual checks
 
-- Settings: the window keeps its fixed layout; inline tab width / autosave
-  interval / long-line column / column-wrap values accept 1..limit and reject
-  invalid values.
+- Settings: resize the window and verify the layout follows; inline tab width /
+  autosave interval / long-line column / column-wrap values accept 1..limit and
+  reject invalid values.
 - WebDAV: URL presets, password show/hide, optional proxy field, inline test
   status.
 - Backup: version size and archive file count.

@@ -39,6 +39,7 @@
 #include "Helpers.h"
 #include "DarkMode.h"
 #include "Personal/Settings/MenuLayout.h"
+#include "Personal/Settings/PersonalGuide.h"
 #include "Personal/Settings/PersonalSettings.h"
 #include "Personal/Search/GlobalSearch.h"
 #include "Personal/Storage/PersonalStorage.h"
@@ -544,59 +545,6 @@ static inline void InvalidateStyleRedraw() noexcept {
 	SciCall_SetCaretLineVisibleAlways(true);
 }
 
-// Personal: first-run feature guide.
-static void ShowPersonalGuide(HWND hwnd) noexcept {
-	const LANGID language = uiLanguage == LANG_USER_DEFAULT ? GetUserDefaultUILanguage() : uiLanguage;
-	const bool chinese = PRIMARYLANGID(language) == LANG_CHINESE
-		&& !IsChineseTraditionalSubLang(SUBLANGID(language));
-	const wchar_t *message = chinese
-		? L"个人版功能与设置\n\n"
-		  L"• .txt 默认使用 TXT Syntax；官方纯文本语法仍可选择。首次启动使用官方白色主题。\n"
-		  L"• 设置 → 个人功能：开关标签页和全局搜索。设置 → 备份与恢复：管理设置备份及 WebDAV。\n"
-		  L"• 默认按功能分组显示菜单。可在设置中取消“按功能分组的菜单”以切换到官方菜单布局。\n"
-		  L"• “设置 → 全部设置”按用途整理偏好，可按名称或说明搜索。\n"
-		  L"• 在分组菜单中，从“设置 → 主题风格”切换配色，从“文档 → 语法高亮”选择原有的语法和配色配置。\n"
-		  L"• Ctrl+Shift+Q 打开全局搜索；右侧“...”打开搜索选项。Ctrl+Alt+PageUp / PageDown 切换标签；Ctrl+Shift+F4 关闭标签。状态栏编码可直接点击修改。\n"
-		  L"• 标签页右键“打开所在文件夹”遵循“设置 → 使用 matepath 打开文件夹”；关闭该选项时使用资源管理器。\n\n"
-		  L"• 恢复设置时可选择本地归档或 WebDAV，并勾选要恢复的配置；备份窗口只管理版本，不提供差异预览。\n\n"
-		  L"所有个人数据默认位于文档目录：\n"
-		  L"  文档\\Notepad4-TxtSyntax\\\n"
-		  L"    Config\\：Notepad4.ini、Personal.ini、matepath.ini、主题配置\n"
-		  L"    Backups\\Settings\\：.n4cfg 备份、Cloud.receipt\n"
-		  L"    Exports\\：手动导出的 .n4cfg\n"
-		  L"    Recovery\\：恢复和同步使用的临时文件\n"
-		  L"下载新版后会自动读取这里已有的设置。\n"
-		  L"以后可从“帮助 → 个人版功能与设置”再次打开本说明。"
-		: L"Personal Edition Features and Settings\n\n"
-		  L"• TXT Syntax is the default for .txt; the official Plain Text scheme remains available. The initial theme is official light.\n"
-		  L"• Settings > Personal Features: switch tabs and global search. Settings > Backup and Restore manages settings backups and WebDAV.\n"
-		  L"• Menus are grouped by function by default. Clear Menu Grouped by Function in Settings to switch to the official layout.\n"
-		  L"• Settings > All Settings groups preferences by purpose and lets you search their names and descriptions.\n"
-		  L"• In the grouped menu, find themes under Settings and the built-in schemes under Document > Syntax Highlighting.\n"
-		  L"• Ctrl+Shift+Q opens Global Search; use the ... button for search options. Ctrl+Alt+PageUp / PageDown switches tabs. Ctrl+Shift+F4 closes the current tab. Click the encoding in the status bar to change it.\n"
-		  L"• The tab context menu's Open Containing Folder honors Settings > Open Folder with matepath; turn it off to use Explorer.\n\n"
-		  L"• Choose a local archive or WebDAV, then select the settings to restore. The backup window manages versions only; it has no diff preview.\n\n"
-		  L"All personal data defaults to this Documents folder:\n"
-		  L"  Documents\\Notepad4-TxtSyntax\\\n"
-		  L"    Config\\: Notepad4.ini, Personal.ini, matepath.ini, theme settings\n"
-		  L"    Backups\\Settings\\: .n4cfg backups and Cloud.receipt\n"
-		  L"    Exports\\: manually exported .n4cfg files\n"
-		  L"    Recovery\\: temporary restore and sync files\n"
-		  L"New downloads automatically reuse the settings already stored here.\n"
-		  L"Use Help > Personal Edition Features and Settings to open this again.";
-	MSGBOXPARAMSW box{sizeof(box)};
-	box.hwndOwner = hwnd;
-	box.hInstance = g_hInstance;
-	box.lpszText = message;
-	box.lpszCaption = chinese ? L"Notepad4 · 个人版功能与设置" : L"Notepad4 · Personal Features and Settings";
-	box.dwStyle = MB_OK | MB_USERICON | MB_SETFOREGROUND;
-	box.lpszIcon = MAKEINTRESOURCEW(IDR_MAINWND);
-	box.dwLanguageId = uiLanguage;
-	DialogHook_Start(DialogRefData_MessageBox);
-	MessageBoxIndirectW(&box);
-	DialogHook_Stop();
-}
-
 //=============================================================================
 //
 // WinMain()
@@ -901,10 +849,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 	startupSessionActive = 0;
 	startupTabFiles.clear();
 	startupLock.Release();
-	if (personalGuideVersion < 2) {
-		ShowPersonalGuide(hwndMain);
+	if (personalGuideVersion < 3) {
+		PersonalGuide_Show(hwndMain);
 		if (CreateIniFile(szIniFile)) {
-			personalGuideVersion = 2;
+			personalGuideVersion = 3;
 			PersonalSettings_SaveCurrent();
 		}
 	}
