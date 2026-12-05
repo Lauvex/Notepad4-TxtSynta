@@ -1245,6 +1245,16 @@ void ShowVersionDetails(HWND dialog, ConfigManagerContext &context, int index) {
 	SetDlgItemTextW(dialog, IDC_CONFIG_HISTORY_STATUS, *status ? status : label);
 }
 
+size_t CountTextLines(const unsigned char *data, size_t length) noexcept {
+	if (!data || !length) return 0;
+	size_t lines = 1;
+	for (size_t i = 0; i < length; ++i) {
+		if (data[i] == '\n') ++lines;
+	}
+	if (data[length - 1] == '\n') --lines;
+	return lines;
+}
+
 void ShowArchivePreview(HWND dialog, ConfigManagerContext &context, int index) {
 	if (index < 0 || static_cast<size_t>(index) >= context.versions.size()) return;
 	if (IsCloudHistory(dialog)) {
@@ -1280,7 +1290,7 @@ void ShowArchivePreview(HWND dialog, ConfigManagerContext &context, int index) {
 		offset += 12;
 		if (offset + length > archive.size()) break;
 		const LPCWSTR name = fileIndex < std::size(ConfigFileNames) ? ConfigFileNames[fileIndex] : L"(unknown)";
-		const LPCWSTR status = [&]() noexcept -> LPCWSTR {
+		std::wstring status = [&]() -> std::wstring {
 			WCHAR currentPath[MAX_PATH]{};
 			if (!*configDir || !PathCombineW(currentPath, configDir, name)) return LocalText(L"New", L"新增");
 			std::vector<unsigned char> current;
@@ -1288,10 +1298,13 @@ void ShowArchivePreview(HWND dialog, ConfigManagerContext &context, int index) {
 			if (current.size() == length && std::memcmp(current.data(), archive.data() + offset, length) == 0) {
 				return LocalText(L"Unchanged", L"相同");
 			}
-			return LocalText(L"Changed", L"修改");
+			WCHAR lineCount[64]{};
+			swprintf_s(lineCount, LocalText(L"Changed (lines %zu to %zu)", L"修改（行 %zu 到 %zu）"),
+				CountTextLines(current.data(), current.size()), CountTextLines(archive.data() + offset, length));
+			return lineCount;
 		}();
 		WCHAR line[320]{};
-		swprintf_s(line, L"%s  ·  %s  ·  %.1f KB\n", name, status, static_cast<double>(length) / 1024.0);
+		swprintf_s(line, L"%s  ·  %s  ·  %.1f KB\n", name, status.c_str(), static_cast<double>(length) / 1024.0);
 		preview += line;
 		offset += length;
 	}
