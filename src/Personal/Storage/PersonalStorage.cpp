@@ -86,6 +86,12 @@ bool ReadPassword(const WebDAVSettings &settings, std::wstring &password) {
 	return matches;
 }
 
+void DeletePassword(LPCWSTR url) noexcept {
+	if (!url || !*url) return;
+	const std::wstring target = CredentialTarget(url);
+	CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0);
+}
+
 bool WritePassword(const WebDAVSettings &settings, LPCWSTR password) {
 	const std::wstring target = CredentialTarget(settings.url);
 	CREDENTIALW credential{};
@@ -276,12 +282,14 @@ INT_PTR CALLBACK WebDAVDialogProc(HWND dialog, UINT message, WPARAM wParam, LPAR
 		ShowCenteredMessageBox(dialog, message, L"WebDAV", MB_OK | MB_ICONERROR);
 		return TRUE;
 	}
+	const WebDAVSettings previous = *settings;
 	if (*password && !WritePassword(proposed, password)) {
 		SecureZeroMemory(password, sizeof(password));
 		ShowCenteredMessageBox(dialog, LocalText(L"Could not store the credential.", L"无法保存凭据。"), L"WebDAV", MB_OK | MB_ICONERROR);
 		return TRUE;
 	}
 	SecureZeroMemory(password, sizeof(password));
+	if (lstrcmpiW(previous.url, proposed.url) != 0) DeletePassword(previous.url);
 	*settings = proposed;
 	ResetWebDAVRootCache();
 	EndDialog(dialog, IDOK);

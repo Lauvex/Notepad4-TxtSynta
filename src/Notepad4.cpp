@@ -4763,19 +4763,28 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 					FileLoad(FileLoadFlag_Default, result.path);
 					break;
 				case GlobalSearchAction::TextPosition:
-				case GlobalSearchAction::TabText:
-					if (result.action == GlobalSearchAction::TabText) {
-							if (result.tabIndex >= documentTabs.size() || documentTabs[result.tabIndex].editor.document != result.document) break;
-						Tabs_SwitchTo(result.tabIndex);
-					} else if (SciCall_GetDocPointer() != result.document) break;
+					if (SciCall_GetDocPointer() != result.document) break;
 					SciCall_GotoPos(result.position);
 					EditEnsureSelectionVisible();
 					break;
-				case GlobalSearchAction::Tab:
-						if (result.tabIndex < documentTabs.size() && documentTabs[result.tabIndex].editor.document == result.document) {
-						Tabs_SwitchTo(result.tabIndex);
+				case GlobalSearchAction::TabText:
+				case GlobalSearchAction::Tab: {
+					size_t index = documentTabs.size();
+					for (size_t i = 0; i < documentTabs.size(); ++i) {
+						if (documentTabs[i].editor.document == result.document) {
+							index = i;
+							break;
+						}
+					}
+					if (index == documentTabs.size()) break;
+					if (index != activeTabIndex) Tabs_SwitchTo(index);
+					if (result.action == GlobalSearchAction::TabText
+						&& SciCall_GetDocPointer() == result.document) {
+						SciCall_GotoPos(result.position);
+						EditEnsureSelectionVisible();
 					}
 					break;
+				}
 				default:
 					break;
 				}
