@@ -205,6 +205,34 @@ void AddRecentFiles(SearchContext &ctx, HWND tree, const std::wstring &query) {
 	else if (!query.empty()) TreeView_Expand(tree, root, TVE_EXPAND);
 }
 
+std::wstring LineSnippet(Sci_Position position) {
+	const Sci_Line line = SciCall_LineFromPosition(position);
+	const Sci_Position start = SciCall_PositionFromLine(line);
+	const Sci_Position end = SciCall_GetLineEndPosition(line);
+	if (end <= start) return {};
+	char bytes[512]{};
+	Sci_Position textEnd = end;
+	if (textEnd - start > static_cast<Sci_Position>(std::size(bytes) - 1)) {
+		textEnd = start + static_cast<Sci_Position>(std::size(bytes) - 1);
+	}
+	Sci_TextRangeFull range{{start, textEnd}, bytes};
+	SciCall_GetTextRangeFull(&range);
+	const Sci_Position length = textEnd - start;
+	if (length <= 0) return {};
+	const UINT codePage = SciCall_GetCodePage();
+	const UINT encoding = codePage == SC_CP_UTF8 ? CP_UTF8 : GetACP();
+	const int chars = MultiByteToWideChar(encoding, 0, bytes, static_cast<int>(length), nullptr, 0);
+	if (chars <= 0) return {};
+	std::wstring text(static_cast<size_t>(chars), L'\0');
+	MultiByteToWideChar(encoding, 0, bytes, static_cast<int>(length), text.data(), chars);
+	const auto first = text.find_first_not_of(L" \t");
+	if (first == std::wstring::npos) return {};
+	const auto last = text.find_last_not_of(L" \t");
+	text = text.substr(first, last - first + 1);
+	if (text.size() > 72) text = text.substr(0, 72) + L"…";
+	return text;
+}
+
 void AddOpenTabs(SearchContext &ctx, HWND tree, const std::wstring &query) {
 	if (ctx.tabs.empty()) return;
 	struct RestoreDocument {
@@ -248,9 +276,10 @@ void AddOpenTabs(SearchContext &ctx, HWND tree, const std::wstring &query) {
 					const Sci_Position position = SciCall_FindTextFull(FindFlags(ctx), &find);
 					if (position < 0) break;
 					const Sci_Line line = SciCall_LineFromPosition(position) + 1;
+					const auto snippet = LineSnippet(position);
 					wchar_t label[256];
 					swprintf_s(label, ctx.chinese ? L"第 %lld 行：%s" : L"Line %lld: %s",
-						static_cast<long long>(line), query.c_str());
+						static_cast<long long>(line), snippet.empty() ? query.c_str() : snippet.c_str());
 					GlobalSearchResult result;
 					result.action = GlobalSearchAction::TabText;
 					result.tabIndex = index;
@@ -298,8 +327,9 @@ void AddTextMatches(SearchContext &ctx, HWND tree, const std::wstring &query) {
 		if (position < 0) break;
 		wchar_t label[256];
 		const auto line = SciCall_LineFromPosition(position) + 1;
+		const auto snippet = LineSnippet(position);
 		swprintf_s(label, ctx.chinese ? L"第 %lld 行：%s" : L"Line %lld: %s",
-			static_cast<long long>(line), query.c_str());
+			static_cast<long long>(line), snippet.empty() ? query.c_str() : snippet.c_str());
 		GlobalSearchResult result;
 		result.action = GlobalSearchAction::TextPosition;
 		result.position = position;
