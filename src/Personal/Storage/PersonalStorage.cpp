@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <windowsx.h>
+#include <windowsx.h>
 #include <shlobj.h>
 #include <shellapi.h>
 #include <shlwapi.h>
@@ -206,6 +207,42 @@ INT_PTR CALLBACK WebDAVDialogProc(HWND dialog, UINT message, WPARAM wParam, LPAR
 			SetWindowLongPtrW(dialog, DWLP_MSGRESULT, draw);
 			return TRUE;
 		}
+	}
+	if (message == WM_CONTEXTMENU) {
+		const HWND target = reinterpret_cast<HWND>(wParam);
+		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		if (point.x == -1 && point.y == -1) GetCursorPos(&point);
+		if (target == GetDlgItem(dialog, IDC_WEBDAV_PASSWORD)) {
+			const bool masked = SendMessageW(target, EM_GETPASSWORDCHAR, 0, 0) != 0;
+			HMENU menu = CreatePopupMenu();
+			if (!menu) return TRUE;
+			AppendMenuW(menu, MF_STRING, 1, masked ? LocalText(L"Show password", L"显示密码")
+				: LocalText(L"Hide password", L"隐藏密码"));
+			const UINT selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+				point.x, point.y, 0, dialog, nullptr);
+			DestroyMenu(menu);
+			if (selected == 1) {
+				SendMessageW(target, EM_SETPASSWORDCHAR, masked ? 0 : 0x2022, 0);
+				InvalidateRect(target, nullptr, TRUE);
+			}
+			return TRUE;
+		}
+		if (target == GetDlgItem(dialog, IDC_WEBDAV_URL)) {
+			HMENU menu = CreatePopupMenu();
+			if (!menu) return TRUE;
+			AppendMenuW(menu, MF_STRING, 1, LocalText(L"Jianguoyun", L"坚果云"));
+			AppendMenuW(menu, MF_STRING, 2, LocalText(L"Nextcloud template", L"Nextcloud 模板"));
+			AppendMenuW(menu, MF_STRING, 3, LocalText(L"Generic HTTPS", L"通用 HTTPS"));
+			const UINT selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+				point.x, point.y, 0, dialog, nullptr);
+			DestroyMenu(menu);
+			if (selected == 1) SetDlgItemTextW(dialog, IDC_WEBDAV_URL, L"https://dav.jianguoyun.com/dav/");
+			else if (selected == 2) SetDlgItemTextW(dialog, IDC_WEBDAV_URL, L"https://your-server/remote.php/dav/files/your-user/");
+			else if (selected == 3) SetDlgItemTextW(dialog, IDC_WEBDAV_URL, L"https://");
+			if (selected >= 1 && selected <= 3) UpdateWebDAVCredentialStatus(dialog);
+			return TRUE;
+		}
+		return FALSE;
 	}
 	if (message != WM_COMMAND) return FALSE;
 	if (HIWORD(wParam) == EN_CHANGE && (LOWORD(wParam) == IDC_WEBDAV_URL || LOWORD(wParam) == IDC_WEBDAV_USER)) {
@@ -942,6 +979,18 @@ bool ListWebDAVVersions(const WebDAVSettings &cloud, std::vector<std::wstring> &
 	return true;
 }
 
+bool PruneWebDAVVersions(const WebDAVSettings &cloud, int limit, DWORD &status) noexcept {
+	std::vector<std::wstring> versions;
+	if (!ListWebDAVVersions(cloud, versions, status)) return false;
+	int kept = 0;
+	for (const auto &name : versions) {
+		if (!IsVersionName(name)) continue;
+		if (++kept <= limit) continue;
+		if (!TransferWebDAV(cloud, nullptr, name.c_str(), false, status, L"DELETE")) return false;
+	}
+	return true;
+}
+
 void PruneLocalVersions(LPCWSTR folder, int limit) {
 	const auto versions = ListLocalVersions(folder);
 	for (size_t index = limit; index < versions.size(); ++index) {
@@ -1135,11 +1184,16 @@ void ShowVersionDetails(HWND dialog, ConfigManagerContext &context, int index) {
 	WCHAR status[320]{};
 	if (!IsCloudHistory(dialog)) {
 		WCHAR folder[MAX_PATH]{}, path[MAX_PATH]{};
-		LARGE_INTEGER size{};
+		WIN32_FILE_ATTRIBUTE_DATA data{};
 		if (PersonalStorage_GetDataFolder(folder, BackupFolder, false)
 			&& PathCombineW(path, folder, context.versions[static_cast<size_t>(index)].c_str())
-			&& GetFileSizeEx(path, &size)) {
-			swprintf_s(status, L"%s · %.1f MB", label, static_cast<double>(size.QuadPart) / (1024.0 * 1024.0));
+			&& GetFileAttributesExW(path, GetFileExInfoStandard, &data)) {
+			const ULONGLONG bytes = (static_cast<ULONGLONG>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+			if (bytes >= 1024 * 1024) {
+				swprintf_s(status, L"%s · %.1f MB", label, static_cast<double>(bytes) / (1024.0 * 1024.0));
+			} else {
+				swprintf_s(status, L"%s · %.0f KB", label, static_cast<double>(bytes) / 1024.0);
+			}
 		}
 	}
 	SetDlgItemTextW(dialog, IDC_CONFIG_HISTORY_STATUS, *status ? status : label);
@@ -1359,6 +1413,40 @@ INT_PTR CALLBACK ConfigManagerDialogProc(HWND dialog, UINT message, WPARAM wPara
 			SetWindowLongPtrW(dialog, DWLP_MSGRESULT, draw);
 			return TRUE;
 		}
+	}
+	if (message == WM_CONTEXTMENU && reinterpret_cast<HWND>(wParam) == GetDlgItem(dialog, IDC_CONFIG_VERSIONS)) {
+		auto &context = *reinterpret_cast<ConfigManagerContext *>(GetWindowLongPtrW(dialog, DWLP_USER));
+		HMENU menu = CreatePopupMenu();
+		if (!menu) return TRUE;
+		WCHAR label[128]{};
+		swprintf_s(label, LocalText(L"Keep only the newest %d versions", L"只保留最近 %d 个版本"),
+			context.limit);
+		AppendMenuW(menu, MF_STRING, 1, label);
+		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		if (point.x == -1 && point.y == -1) GetCursorPos(&point);
+		const UINT selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+			point.x, point.y, 0, dialog, nullptr);
+		DestroyMenu(menu);
+		if (selected == 1) {
+			if (ShowCenteredMessageBox(dialog, LocalText(L"Delete older backup versions according to the retention limit?",
+				L"按保留数量删除较旧的备份版本？"), LocalText(L"Clean Up Backups", L"清理备份"),
+				MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) return TRUE;
+			if (IsCloudHistory(dialog)) {
+				DWORD status = 0;
+				if (!PruneWebDAVVersions(context.cloud, context.limit, status)) {
+					WCHAR message[256]{};
+					swprintf_s(message, LocalText(L"Could not clean up WebDAV versions (HTTP %lu).",
+						L"无法清理 WebDAV 版本（HTTP %lu）。"), status);
+					ShowCenteredMessageBox(dialog, message, LocalText(L"Clean Up Backups", L"清理备份"), MB_OK | MB_ICONERROR);
+					return TRUE;
+				}
+			} else {
+				WCHAR folder[MAX_PATH]{};
+				if (PersonalStorage_GetDataFolder(folder, BackupFolder, false)) PruneLocalVersions(folder, context.limit);
+			}
+			RefreshVersionHistory(dialog, context);
+		}
+		return TRUE;
 	}
 	if (message != WM_COMMAND) return FALSE;
 	auto &context = *reinterpret_cast<ConfigManagerContext *>(GetWindowLongPtrW(dialog, DWLP_USER));
