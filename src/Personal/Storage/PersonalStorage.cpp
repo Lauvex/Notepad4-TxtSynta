@@ -237,17 +237,19 @@ INT_PTR CALLBACK WebDAVDialogProc(HWND dialog, UINT message, WPARAM wParam, LPAR
 	if (IsMaskedPasswordText(password)) *password = L'\0';
 	if ((*password && !*proposed.user) || (!*password && *proposed.user && !HasSavedPassword(proposed))) {
 		SecureZeroMemory(password, sizeof(password));
-		ShowCenteredMessageBox(dialog, LocalText(L"Enter both the user name and password for this folder.",
-			L"请填写这个文件夹对应的用户名和密码。"), L"WebDAV", MB_OK | MB_ICONWARNING);
+		SetDlgItemTextW(dialog, IDC_WEBDAV_CREDENTIAL_STATUS,
+			LocalText(L"Enter both the user name and password for this folder.", L"请填写这个文件夹对应的用户名和密码。"));
+		UpdateWindow(GetDlgItem(dialog, IDC_WEBDAV_CREDENTIAL_STATUS));
 		return TRUE;
 	}
 	LPCWSTR const passwordOverride = *password ? password : nullptr;
 	if (LOWORD(wParam) == IDC_WEBDAV_TEST) {
+		SetDlgItemTextW(dialog, IDC_WEBDAV_CREDENTIAL_STATUS, LocalText(L"Testing the connection…", L"正在测试连接…"));
+		UpdateWindow(GetDlgItem(dialog, IDC_WEBDAV_CREDENTIAL_STATUS));
 		DWORD status = 0;
 		ProbeWebDAV(proposed, status, passwordOverride);
 		const bool readable = status == 207 || status == 200;
 		WCHAR resultMessage[512]{};
-		bool success = readable;
 		if (!readable) {
 			swprintf_s(resultMessage, LocalText(L"WebDAV connection failed (HTTP %lu).", L"WebDAV 连接失败（HTTP %lu）。"), status);
 		} else {
@@ -259,15 +261,14 @@ INT_PTR CALLBACK WebDAVDialogProc(HWND dialog, UINT message, WPARAM wParam, LPAR
 				swprintf_s(resultMessage, LocalText(
 					L"The server did not allow creating backup files (HTTP %lu). Check the account permissions.",
 					L"服务器不允许创建备份文件（HTTP %lu）。请检查账号权限。"), writeStatus);
-				success = false;
 			} else {
 				swprintf_s(resultMessage, LocalText(L"WebDAV is readable, but the write test failed (HTTP %lu).",
 					L"WebDAV 可以读取，但写入测试失败（HTTP %lu）。"), writeStatus);
-				success = false;
 			}
 		}
 		SecureZeroMemory(password, sizeof(password));
-		ShowCenteredMessageBox(dialog, resultMessage, L"WebDAV", MB_OK | (success ? MB_ICONINFORMATION : MB_ICONERROR));
+		SetDlgItemTextW(dialog, IDC_WEBDAV_CREDENTIAL_STATUS, resultMessage);
+		UpdateWindow(GetDlgItem(dialog, IDC_WEBDAV_CREDENTIAL_STATUS));
 		return TRUE;
 	}
 
@@ -279,13 +280,16 @@ INT_PTR CALLBACK WebDAVDialogProc(HWND dialog, UINT message, WPARAM wParam, LPAR
 		swprintf_s(message, LocalText(
 			L"Could not create backup files in the WebDAV folder (HTTP %lu).",
 			L"无法在 WebDAV 文件夹中创建备份文件（HTTP %lu）。"), writeStatus);
-		ShowCenteredMessageBox(dialog, message, L"WebDAV", MB_OK | MB_ICONERROR);
+		SetDlgItemTextW(dialog, IDC_WEBDAV_CREDENTIAL_STATUS, message);
+		UpdateWindow(GetDlgItem(dialog, IDC_WEBDAV_CREDENTIAL_STATUS));
 		return TRUE;
 	}
 	const WebDAVSettings previous = *settings;
 	if (*password && !WritePassword(proposed, password)) {
 		SecureZeroMemory(password, sizeof(password));
-		ShowCenteredMessageBox(dialog, LocalText(L"Could not store the credential.", L"无法保存凭据。"), L"WebDAV", MB_OK | MB_ICONERROR);
+		SetDlgItemTextW(dialog, IDC_WEBDAV_CREDENTIAL_STATUS,
+			LocalText(L"Could not store the credential.", L"无法保存凭据。"));
+		UpdateWindow(GetDlgItem(dialog, IDC_WEBDAV_CREDENTIAL_STATUS));
 		return TRUE;
 	}
 	SecureZeroMemory(password, sizeof(password));
@@ -376,8 +380,7 @@ bool TransferWebDAVRaw(const WebDAVSettings &settings, LPCWSTR rootUrl, LPCWSTR 
 				if (!got) break;
 				DWORD written = 0;
 				if (!WinHttpWriteData(request, buffer, got, &written) || written != got) {
-					success = false;
-					break;
+						break;
 				}
 			}
 		}
