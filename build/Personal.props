@@ -9,4 +9,17 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)..\src\Personal\**\*.cpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)..\src\Personal\**\*.h" />
   </ItemGroup>
+
+  <!--
+    Ship factory configuration next to the executable as *-default, matching
+    the zip layout. This keeps "Reset all settings" usable in a local build.
+  -->
+  <Target Name="CopyPersonalDefaultConfig" AfterTargets="Build">
+    <ItemGroup>
+      <PersonalDefaultConfig Include="$(MSBuildThisFileDirectory)..\doc\*.ini" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PersonalDefaultConfig)"
+          DestinationFiles="@(PersonalDefaultConfig->'$(OutDir)%(Filename)%(Extension)-default')"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>

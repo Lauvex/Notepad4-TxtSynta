@@ -8,6 +8,9 @@ namespace {
 
 constexpr LPCWSTR PersonalSection = L"Personal";
 constexpr LPCWSTR LegacySection = L"Settings";
+constexpr LPCWSTR VersionKey = L"Version";
+constexpr LPCWSTR VersionValue = L"1";
+constexpr UINT CurrentVersion = 1;
 
 enum class Kind { Bool, String };
 
@@ -72,6 +75,11 @@ bool PersonalSettings_Load(LPCWSTR legacyIniPath, PersonalSettingsValues &values
 			GetPrivateProfileStringW(section, entry.key, entry.stringDefault, value, entry.capacity, source);
 		}
 	}
+	if (existing) {
+		if (GetPrivateProfileIntW(PersonalSection, VersionKey, 0, path) < static_cast<int>(CurrentVersion)) {
+			WritePrivateProfileStringW(PersonalSection, VersionKey, VersionValue, path);
+		}
+	}
 	if (!existing) {
 		// First run with the new layout: move the legacy [Settings] values into
 		// Personal.ini and remove them from the upstream section so the two files
@@ -92,6 +100,7 @@ bool PersonalSettings_Save(LPCWSTR legacyIniPath, const PersonalSettingsValues &
 	for (const auto &entry : entries) {
 		success = WriteEntry(path, entry, values) && success;
 	}
+	success = WritePrivateProfileStringW(PersonalSection, VersionKey, VersionValue, path) != FALSE && success;
 	return success;
 }
 
@@ -103,5 +112,6 @@ bool PersonalSettings_Reset(LPCWSTR legacyIniPath) {
 	for (const auto &entry : entries) {
 		success = WriteEntry(path, entry, defaults) && success;
 	}
+	success = WritePrivateProfileStringW(PersonalSection, VersionKey, VersionValue, path) != FALSE && success;
 	return success;
 }

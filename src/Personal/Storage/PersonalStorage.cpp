@@ -1409,19 +1409,28 @@ bool PersonalStorage_ResetSettings() noexcept {
 	if (!GetModuleFileNameW(nullptr, module, MAX_PATH) || !PathRemoveFileSpecW(module)
 		|| !PersonalStorage_GetDataFolder(folder, L"Config", true)
 		|| !PathCombineW(pending, folder, L"PendingImport.n4cfg")) return false;
-	std::vector<unsigned char> archive(std::begin(ConfigArchiveMagic), std::end(ConfigArchiveMagic));
-	PutU32(archive, SyntaxConfigIndex);
+	std::vector<unsigned char> entries;
+	uint32_t count = 0;
 	for (uint32_t i = 0; i < SyntaxConfigIndex; ++i) {
 		std::vector<unsigned char> bytes;
 		WCHAR source[MAX_PATH]{};
 		const std::wstring name = std::wstring(ConfigFileNames[i]) + L"-default";
 		if (!PathCombineW(source, module, name.c_str())) return false;
-		if (!ReadAllBytes(source, bytes, MaxConfigFileSize) && i < 7) return false;
-		PutU32(archive, i);
-		PutU32(archive, static_cast<uint32_t>(bytes.size()));
-		PutU32(archive, ConfigChecksum(bytes));
-		archive.insert(archive.end(), bytes.begin(), bytes.end());
+		if (!ReadAllBytes(source, bytes, MaxConfigFileSize)) {
+			// The editor config is mandatory; theme/matepath defaults are
+			// optional so a partial package can still reset the core settings.
+			if (i == 0) return false;
+			continue;
+		}
+		PutU32(entries, i);
+		PutU32(entries, static_cast<uint32_t>(bytes.size()));
+		PutU32(entries, ConfigChecksum(bytes));
+		entries.insert(entries.end(), bytes.begin(), bytes.end());
+		++count;
 	}
+	std::vector<unsigned char> archive(std::begin(ConfigArchiveMagic), std::end(ConfigArchiveMagic));
+	PutU32(archive, count);
+	archive.insert(archive.end(), entries.begin(), entries.end());
 	WCHAR iniPath[MAX_PATH]{};
 	if (!PathCombineW(iniPath, folder, L"Notepad4.ini") || !PersonalSettings_Reset(iniPath)) return false;
 	return WriteAllBytesAtomic(pending, archive);
