@@ -625,12 +625,17 @@ LRESULT CALLBACK QuerySubclassProc(HWND edit, UINT message, WPARAM wParam, LPARA
 INT_PTR CALLBACK SearchDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
 	auto *ctx = reinterpret_cast<SearchContext *>(GetWindowLongPtrW(hwnd, DWLP_USER));
 	switch (message) {
-	case WM_INITDIALOG:
+	case WM_INITDIALOG: {
 		ctx = reinterpret_cast<SearchContext *>(lParam);
 		SetWindowLongPtrW(hwnd, DWLP_USER, reinterpret_cast<LONG_PTR>(ctx));
 		SendMessageW(GetDlgItem(hwnd, IDC_GLOBAL_QUERY), EM_SETCUEBANNER, TRUE,
 			reinterpret_cast<LPARAM>(ctx->chinese ? L"搜索功能、文件或内容" : L"Search commands, files, or text"));
 		SetWindowSubclass(GetDlgItem(hwnd, IDC_GLOBAL_QUERY), QuerySubclassProc, 0, 0);
+		const HICON icon = LoadIconW(g_exeInstance, MAKEINTRESOURCEW(IDR_MAINWND));
+		if (icon) {
+			SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
+			SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
+		}
 		ShowWindow(GetDlgItem(hwnd, IDOK), SW_HIDE);
 		ShowWindow(GetDlgItem(hwnd, IDCANCEL), SW_HIDE);
 		Refresh(hwnd, *ctx);
@@ -640,6 +645,7 @@ INT_PTR CALLBACK SearchDialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM
 		ApplyDialogTheme(hwnd);
 		SetFocus(GetDlgItem(hwnd, IDC_GLOBAL_QUERY));
 		return FALSE;
+	}
 	case WM_CTLCOLORDLG:
 	case WM_CTLCOLOREDIT:
 	case WM_CTLCOLORSTATIC:
