@@ -586,9 +586,6 @@
     <ClCompile Include="..\..\scintilla\win32\SurfaceD2D.cxx" />
     <ClCompile Include="..\..\scintilla\win32\SurfaceGDI.cxx" />
     <ClCompile Include="..\..\src\Bridge.cpp" />
-    <ClCompile Include="..\..\src\Personal\Search\GlobalSearch.cpp" />
-    <ClCompile Include="..\..\src\Personal\Settings\MenuLayout.cpp" />
-    <ClCompile Include="..\..\src\Personal\Storage\PersonalStorage.cpp" />
     <ClCompile Include="..\..\src\DarkMode.cpp" />
     <ClCompile Include="..\..\src\Dialogs.cpp" />
     <ClCompile Include="..\..\src\Dlapi.cpp" />
@@ -596,14 +593,6 @@
     <ClCompile Include="..\..\src\EditAutoC.cpp" />
     <ClCompile Include="..\..\src\EditEncoding.cpp" />
     <ClCompile Include="..\..\src\Helpers.cpp" />
-    <ClCompile Include="..\..\src\Personal\Theme\PersonalThemes.cpp" />
-    <ClCompile Include="..\..\src\Personal\Theme\ThemeEditor.cpp" />
-    <ClCompile Include="..\..\src\Personal\Settings\SettingsDialog.cpp" />
-    <ClCompile Include="..\..\src\Personal\Tabs\TabStrip.cpp" />
-    <ClCompile Include="..\..\src\Personal\Tabs\TabNoticeBar.cpp" />
-    <ClCompile Include="..\..\src\Personal\Syntax\SyntaxConfig.cpp" />
-    <ClCompile Include="..\..\src\Personal\Tabs\TabEditorHost.cpp" />
-    <ClCompile Include="..\..\src\Personal\Tabs\TabOpenRouter.cpp" />
     <ClCompile Include="..\..\src\Notepad4.cpp" />
     <ClCompile Include="..\..\src\Styles.cpp" />
     <ClCompile Include="..\..\src\EditLexers\stlABAQUS.cpp" />
@@ -761,9 +750,6 @@
     <ClInclude Include="..\..\scintilla\win32\SurfaceD2D.h" />
     <ClInclude Include="..\..\scintilla\win32\WinTypes.h" />
     <ClInclude Include="..\..\src\compiler.h" />
-    <ClInclude Include="..\..\src\Personal\Search\GlobalSearch.h" />
-    <ClInclude Include="..\..\src\Personal\Settings\MenuLayout.h" />
-    <ClInclude Include="..\..\src\Personal\Storage\PersonalStorage.h" />
     <ClInclude Include="..\..\src\config.h" />
     <ClInclude Include="..\..\src\DarkMode.h" />
     <ClInclude Include="..\..\src\Dialogs.h" />
@@ -773,15 +759,6 @@
     <ClInclude Include="..\..\src\EditLexers/EditStyle.h" />
     <ClInclude Include="..\..\src\EditLexers/EditStyleX.h" />
     <ClInclude Include="..\..\src\Helpers.h" />
-    <ClInclude Include="..\..\src\Personal\Theme\PersonalThemes.h" />
-    <ClInclude Include="..\..\src\Personal\Theme\ThemeEditor.h" />
-    <ClInclude Include="..\..\src\Personal\Settings\SettingsDialog.h" />
-    <ClInclude Include="..\..\src\Personal\Tabs\TabStrip.h" />
-    <ClInclude Include="..\..\src\Personal\Tabs\TabWorkspace.h" />
-    <ClInclude Include="..\..\src\Personal\Tabs\TabNoticeBar.h" />
-    <ClInclude Include="..\..\src\Personal\Syntax\SyntaxConfig.h" />
-    <ClInclude Include="..\..\src\Personal\Tabs\TabEditorHost.h" />
-    <ClInclude Include="..\..\src\Personal\Tabs\TabOpenRouter.h" />
     <ClInclude Include="..\..\src\Notepad4.h" />
     <ClInclude Include="..\..\src\Resource.h" />
     <ClInclude Include="..\..\src\SciCall.h" />
@@ -808,6 +785,7 @@
   <ItemGroup>
     <ResourceCompile Include="..\..\src\Notepad4.rc" />
   </ItemGroup>
+  <Import Project="..\Personal.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ItemGroup>
     <PersonalTheme Include="..\..\doc\Notepad4 DarkTheme.ini" />

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!--
+    All personal (fork) sources live under src\Personal. Keeping the file list
+    here lets new personal files be added without editing the upstream project
+    file, which keeps future upstream merges small.
+  -->
+  <ItemGroup>
+    <ClCompile Include="$(MSBuildThisFileDirectory)..\src\Personal\**\*.cpp" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)..\src\Personal\**\*.h" />
+  </ItemGroup>
+</Project>
