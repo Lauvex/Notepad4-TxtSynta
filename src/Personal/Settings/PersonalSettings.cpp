@@ -149,6 +149,12 @@ bool PersonalSettings_Reset(LPCWSTR legacyIniPath) {
 		success = WriteEntry(path, entry, defaults) && success;
 	}
 	success = WritePrivateProfileStringW(PersonalSection, VersionKey, VersionValue, path) != FALSE && success;
+	// Window size is stored outside the schema struct; reset it with the rest of
+	// Personal.ini so "reset all" does not leave a remembered dialog size behind.
+	// Deleting a missing key is a no-op, so do not fold its return value into the
+	// reset result.
+	WritePrivateProfileStringW(PersonalSection, L"SettingsWidth", nullptr, path);
+	WritePrivateProfileStringW(PersonalSection, L"SettingsHeight", nullptr, path);
 	return success;
 }
 

@@ -914,6 +914,7 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 		BOOL valid = FALSE;
 		const UINT width = GetDlgItemInt(dialog, IDC_SETTINGS_TAB_WIDTH, &valid, FALSE);
 		if (valid && width >= 1 && width <= 256) SciCall_SetTabWidth(static_cast<int>(width));
+		SetDlgItemInt(dialog, IDC_SETTINGS_TAB_WIDTH, SciCall_GetTabWidth(), FALSE);
 		Settings_Refresh(dialog);
 		return TRUE;
 	}
@@ -924,6 +925,7 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 			dwAutoSavePeriod = seconds * 1000;
 			if (iAutoSaveOption & AutoSaveOption_Periodic) AutoSave_Start(true);
 		}
+		SetDlgItemInt(dialog, IDC_SETTINGS_AUTOSAVE_PERIOD, static_cast<int>(dwAutoSavePeriod / 1000), FALSE);
 		Settings_Refresh(dialog);
 		return TRUE;
 	}
@@ -934,6 +936,7 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 			iLongLinesLimitG = fvCurFile.iLongLinesLimit = static_cast<int>(limit);
 			SciCall_SetEdgeColumn(static_cast<int>(limit));
 		}
+		SetDlgItemInt(dialog, IDC_SETTINGS_LONGLINE_LIMIT, fvCurFile.iLongLinesLimit, FALSE);
 		Settings_Refresh(dialog);
 		return TRUE;
 	}
@@ -941,6 +944,7 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 		BOOL valid = FALSE;
 		const UINT column = GetDlgItemInt(dialog, IDC_SETTINGS_COLUMN_WRAP, &valid, FALSE);
 		if (valid && column >= 1 && column <= NP2_LONG_LINE_LIMIT) iWrapColumn = static_cast<int>(column);
+		SetDlgItemInt(dialog, IDC_SETTINGS_COLUMN_WRAP, iWrapColumn, FALSE);
 		Settings_Refresh(dialog);
 		return TRUE;
 	}
