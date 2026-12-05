@@ -141,6 +141,20 @@ Notepad4-TxtSyntax/
 | **备份与配置** | [PersonalStorage.cpp](src/Personal/Storage/PersonalStorage.cpp) 管理本地与 WebDAV 版本、恢复归档和凭据，[matepath.cpp](matepath/src/matepath.cpp) 接入统一配置目录。 |
 | **语言与构建** | 英文和简中分别使用 [Notepad4.rc](src/Notepad4.rc) 与 [简中资源](locale/zh-Hans/Notepad4.rc)。Visual Studio 和 MinGW 构建入口分别在 [build/VisualStudio](build/VisualStudio) 与 [build/mingw](build/mingw)。 |
 
+## 个人版结构
+
+个人实现集中在 `src/Personal`，官方文件只保留入口级 `// Personal:` 钩子；结构约定和上游合并流程见 [UPSTREAM.md](UPSTREAM.md)。
+
+| 位置 | 作用 |
+| --- | --- |
+| [src/Personal/Tabs](src/Personal/Tabs) | 标签工作区、标签栏布局/绘制/交互、进程间文件转交和标签会话控制器。 |
+| [src/Personal/Settings](src/Personal/Settings) | 菜单布局、全部设置窗口、Personal.ini schema 与重置。 |
+| [src/Personal/Resources](src/Personal/Resources) | 个人对话框、字符串和资源 ID；官方 rc 只留 include。 |
+| [src/Personal/Storage](src/Personal/Storage) | 本地/WebDAV 备份、恢复归档和凭据。 |
+| [build/Personal.props](build/Personal.props) | 通配收录 `src/Personal` 源文件，并把默认配置复制到输出目录。 |
+| `Config/Personal.ini` | 个人设置（含 `Version`），与官方 `Notepad4.ini` 分离。 |
+| [scripts/check-upstream-drift.ps1](scripts/check-upstream-drift.ps1) | 检查分支镜像、共享文件偏离、资源 include 和 upstream fetch-only 策略。 |
+
 ## 从源码构建
 
 在 Windows 上安装 Visual Studio 的 **使用 C++ 的桌面开发** 工作负载。在命令提示符中切换到仓库根目录，再运行以下命令。
