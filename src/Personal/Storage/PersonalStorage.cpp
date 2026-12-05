@@ -8,6 +8,7 @@
 #include <wincred.h>
 #include <xmllite.h>
 #include <commdlg.h>
+#include <richedit.h>
 #include <uxtheme.h>
 #include <algorithm>
 #include <array>
@@ -1251,10 +1252,13 @@ constexpr size_t MaxDiffLines = 2000;
 constexpr size_t MaxDiffBytes = 512 * 1024;
 constexpr size_t MaxDiffOutputLines = 2000;
 
+enum class ArchiveDiffState { Same, Changed, New, Unreadable };
+
 struct ArchiveDiffEntry {
 	uint32_t index = 0;
 	std::wstring name;
 	std::wstring status;
+	ArchiveDiffState state = ArchiveDiffState::Same;
 	std::vector<unsigned char> archive;
 	std::vector<unsigned char> current;
 	bool hasCurrent = false;
@@ -1265,7 +1269,7 @@ struct ArchiveDiffContext {
 	std::wstring configDir;
 	std::vector<ArchiveDiffEntry> entries;
 	std::wstring error;
-	HFONT font = nullptr;
+	bool dark = false;
 };
 
 bool DecodeDiffText(const std::vector<unsigned char> &bytes, std::wstring &text, bool &binary) {
@@ -1376,7 +1380,7 @@ std::wstring BuildUnifiedDiff(const std::vector<std::wstring> &oldLines,
 			++j;
 			++oldNo;
 			++newNo;
-		} else if (j < m && (i == n || lcs[(i + 1) * stride + j] >= lcs[i * stride + j + 1])) {
+		} else if (j < m && (i == n || lcs[(i + 1) * stride + j] < lcs[i * stride + j + 1])) {
 			out += L"+ " + std::to_wstring(newNo) + L" | " + newLines[j] + L"\r\n";
 			++j;
 			++newNo;
@@ -1414,16 +1418,110 @@ bool LoadArchiveDiffEntries(ArchiveDiffContext &context) {
 				&& PathCombineW(currentPath, context.configDir.c_str(), entry.name.c_str())
 				&& ReadAllBytes(currentPath, entry.current, MaxConfigFileSize);
 		}
-		entry.status = file.index == SyntaxConfigIndex
-			? (entry.hasCurrent
-				? (entry.current == entry.archive
-					? LocalText(L"Same", L"相同")
-					: LocalText(L"Changed (syntax bundle)", L"修改（语法配置包）"))
-				: LocalText(L"Unreadable", L"无法读取"))
-			: DiffStatus(entry);
+		if (file.index == SyntaxConfigIndex) {
+			entry.state = !entry.hasCurrent ? ArchiveDiffState::Unreadable
+				: entry.current == entry.archive ? ArchiveDiffState::Same : ArchiveDiffState::Changed;
+			entry.status = entry.state == ArchiveDiffState::Unreadable
+				? LocalText(L"Unreadable", L"无法读取")
+				: entry.state == ArchiveDiffState::Same ? LocalText(L"Same", L"相同")
+				: LocalText(L"Changed (syntax bundle)", L"修改（语法配置包）");
+		} else {
+			entry.state = !entry.hasCurrent ? ArchiveDiffState::New
+				: entry.current == entry.archive ? ArchiveDiffState::Same : ArchiveDiffState::Changed;
+			entry.status = DiffStatus(entry);
+		}
 		context.entries.push_back(std::move(entry));
 	}
 	return true;
+}
+
+COLORREF DiffAccent(ArchiveDiffState state, bool dark) noexcept {
+	switch (state) {
+	case ArchiveDiffState::Changed: return dark ? RGB(230, 166, 80) : RGB(186, 96, 12);
+	case ArchiveDiffState::New: return dark ? RGB(120, 200, 140) : RGB(36, 130, 58);
+	case ArchiveDiffState::Unreadable: return dark ? RGB(235, 120, 130) : RGB(168, 44, 55);
+	default: return dark ? RGB(120, 120, 120) : RGB(128, 128, 128);
+	}
+}
+
+void SetDiffRichText(HWND dialog, ArchiveDiffContext &context, const std::wstring &text) {
+	const HWND edit = GetDlgItem(dialog, IDC_DIFF_TEXT);
+	if (!edit) return;
+	const auto colors = PersonalTheme_DialogColors();
+	const bool dark = context.dark;
+	SendMessageW(edit, WM_SETREDRAW, FALSE, 0);
+	SendMessageW(edit, EM_SETBKGNDCOLOR, 0, static_cast<LPARAM>(colors.field));
+	SetWindowTextW(edit, text.c_str());
+
+	CHARFORMAT2W base{sizeof(base)};
+	base.dwMask = CFM_FACE | CFM_SIZE | CFM_COLOR;
+	base.yHeight = 180;
+	base.crTextColor = colors.text;
+	lstrcpynW(base.szFaceName, L"Consolas", COUNTOF(base.szFaceName));
+	SendMessageW(edit, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&base));
+
+	const COLORREF addText = dark ? RGB(150, 225, 165) : RGB(20, 110, 40);
+	const COLORREF addBack = dark ? RGB(30, 48, 34) : RGB(232, 246, 234);
+	const COLORREF delText = dark ? RGB(240, 150, 155) : RGB(150, 30, 40);
+	const COLORREF delBack = dark ? RGB(56, 32, 34) : RGB(253, 235, 236);
+	const COLORREF headerText = Chrome_MixColor(colors.text, colors.field, dark ? 30 : 20);
+	size_t position = 0;
+	size_t lineIndex = 0;
+	while (position < text.size()) {
+		size_t end = text.find(L'\n', position);
+		if (end == std::wstring::npos) end = text.size();
+		else ++end;
+		size_t contentEnd = end;
+		while (contentEnd > position && (text[contentEnd - 1] == L'\n' || text[contentEnd - 1] == L'\r')) --contentEnd;
+		const wchar_t first = position < contentEnd ? text[position] : L'\0';
+		const bool addition = first == L'+' && position + 1 < contentEnd && text[position + 1] == L' ';
+		const bool deletion = first == L'-' && position + 1 < contentEnd && text[position + 1] == L' ';
+		const bool title = lineIndex < 2;
+		const bool header = lineIndex == 3;
+		CHARFORMAT2W format{sizeof(format)};
+		format.dwMask = CFM_COLOR | CFM_BACKCOLOR | CFM_BOLD;
+		format.dwEffects = (title || header) ? CFE_BOLD : 0;
+		format.crTextColor = addition ? addText : deletion ? delText : header ? headerText : colors.text;
+		format.crBackColor = addition ? addBack : deletion ? delBack : colors.field;
+		SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(position), static_cast<LPARAM>(end));
+		SendMessageW(edit, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&format));
+		position = end;
+		++lineIndex;
+	}
+	SendMessageW(edit, EM_SETSEL, 0, 0);
+	SendMessageW(edit, WM_SETREDRAW, TRUE, 0);
+	InvalidateRect(edit, nullptr, TRUE);
+}
+
+void DrawArchiveDiffItem(const DRAWITEMSTRUCT &item, const ArchiveDiffContext &context) {
+	if (item.itemID == UINT(-1) || item.itemID >= context.entries.size()) return;
+	const auto colors = PersonalTheme_DialogColors();
+	const bool dark = context.dark;
+	const bool selected = (item.itemState & ODS_SELECTED) != 0;
+	const COLORREF background = selected ? (dark ? RGB(65, 65, 65) : GetSysColor(COLOR_HIGHLIGHT)) : colors.field;
+	HBRUSH brush = CreateSolidBrush(background);
+	FillRect(item.hDC, &item.rcItem, brush);
+	DeleteObject(brush);
+	RECT row = item.rcItem;
+	row.left += MulDiv(8, GetWindowDPI(item.hwndItem), USER_DEFAULT_SCREEN_DPI);
+	const int dotSize = MulDiv(8, GetWindowDPI(item.hwndItem), USER_DEFAULT_SCREEN_DPI);
+	RECT dot{row.left, (row.top + row.bottom - dotSize) / 2, row.left + dotSize,
+		(row.top + row.bottom - dotSize) / 2 + dotSize};
+	HBRUSH dotBrush = CreateSolidBrush(DiffAccent(context.entries[item.itemID].state, dark));
+	HGDIOBJ oldBrush = SelectObject(item.hDC, dotBrush);
+	HGDIOBJ oldPen = SelectObject(item.hDC, GetStockObject(NULL_PEN));
+	Ellipse(item.hDC, dot.left, dot.top, dot.right, dot.bottom);
+	SelectObject(item.hDC, oldPen);
+	SelectObject(item.hDC, oldBrush);
+	DeleteObject(dotBrush);
+	row.left = dot.right + MulDiv(8, GetWindowDPI(item.hwndItem), USER_DEFAULT_SCREEN_DPI);
+	WCHAR label[256]{};
+	SendMessageW(item.hwndItem, LB_GETTEXT, item.itemID, reinterpret_cast<LPARAM>(label));
+	SetBkMode(item.hDC, TRANSPARENT);
+	SetTextColor(item.hDC, selected && !dark ? GetSysColor(COLOR_HIGHLIGHTTEXT) : colors.text);
+	HGDIOBJ oldFont = SelectObject(item.hDC, reinterpret_cast<HFONT>(SendMessageW(item.hwndItem, WM_GETFONT, 0, 0)));
+	DrawTextW(item.hDC, label, -1, &row, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+	SelectObject(item.hDC, oldFont);
 }
 
 void ShowArchiveDiffEntry(HWND dialog, ArchiveDiffContext &context, int index) {
@@ -1435,13 +1533,13 @@ void ShowArchiveDiffEntry(HWND dialog, ArchiveDiffContext &context, int index) {
 			L"当前配置中没有此文件，恢复时会新增。\r\n\r\n");
 	} else if (entry.current == entry.archive) {
 		text += LocalText(L"Contents are identical.", L"内容相同。");
-		SetDlgItemTextW(dialog, IDC_DIFF_TEXT, text.c_str());
+		SetDiffRichText(dialog, context, text);
 		SetDlgItemTextW(dialog, IDC_DIFF_STATUS, (entry.name + L"  ·  " + entry.status).c_str());
 		return;
 	} else if (entry.index == SyntaxConfigIndex) {
 		text += LocalText(L"Syntax overrides are stored as a binary bundle; line diff is unavailable.",
 			L"语法覆盖以二进制配置包保存，无法逐行比较。");
-		SetDlgItemTextW(dialog, IDC_DIFF_TEXT, text.c_str());
+		SetDiffRichText(dialog, context, text);
 		SetDlgItemTextW(dialog, IDC_DIFF_STATUS, (entry.name + L"  ·  " + entry.status).c_str());
 		return;
 	}
@@ -1466,7 +1564,7 @@ void ShowArchiveDiffEntry(HWND dialog, ArchiveDiffContext &context, int index) {
 			text += BuildUnifiedDiff(oldLines, newLines);
 		}
 	}
-	SetDlgItemTextW(dialog, IDC_DIFF_TEXT, text.c_str());
+	SetDiffRichText(dialog, context, text);
 	SetDlgItemTextW(dialog, IDC_DIFF_STATUS, (entry.name + L"  ·  " + entry.status).c_str());
 }
 
@@ -1491,48 +1589,52 @@ void LayoutArchiveDiff(HWND dialog) noexcept {
 		std::max(MulDiv(120, dpi, USER_DEFAULT_SCREEN_DPI),
 			static_cast<int>(client.right) - 2 * pad - listWidth - gap),
 		contentHeight, flags);
+	const int closeX = static_cast<int>(client.right) - pad - closeWidth;
+	const int copyWidth = MulDiv(78, dpi, USER_DEFAULT_SCREEN_DPI);
+	const int copyX = std::max(pad, closeX - gap - copyWidth);
 	SetWindowPos(GetDlgItem(dialog, IDC_DIFF_STATUS), nullptr, pad, statusY,
-		std::max(MulDiv(120, dpi, USER_DEFAULT_SCREEN_DPI),
-			static_cast<int>(client.right) - 2 * pad - closeWidth - gap), statusHeight, flags);
-	SetWindowPos(GetDlgItem(dialog, IDCANCEL), nullptr,
-		static_cast<int>(client.right) - pad - closeWidth, closeY, closeWidth, closeHeight, flags);
+		std::max(MulDiv(120, dpi, USER_DEFAULT_SCREEN_DPI), copyX - gap - pad), statusHeight, flags);
+	SetWindowPos(GetDlgItem(dialog, IDC_DIFF_COPY), nullptr, copyX, closeY, copyWidth, closeHeight, flags);
+	SetWindowPos(GetDlgItem(dialog, IDCANCEL), nullptr, closeX, closeY, closeWidth, closeHeight, flags);
 }
+
+constexpr UINT RelayoutArchiveDiff = WM_APP + 21;
 
 INT_PTR CALLBACK ArchiveDiffDlgProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
 	auto *context = reinterpret_cast<ArchiveDiffContext *>(GetWindowLongPtrW(dialog, DWLP_USER));
 	if (message == WM_INITDIALOG) {
 		context = reinterpret_cast<ArchiveDiffContext *>(lParam);
 		SetWindowLongPtrW(dialog, DWLP_USER, lParam);
-		SendDlgItemMessageW(dialog, IDC_DIFF_TEXT, EM_SETLIMITTEXT, 2 * 1024 * 1024, 0);
+		context->dark = PersonalTheme_IsDark();
+		SendDlgItemMessageW(dialog, IDC_DIFF_TEXT, EM_EXLIMITTEXT, 0, 2 * 1024 * 1024);
+		const LRESULT dialogFont = SendMessageW(dialog, WM_GETFONT, 0, 0);
+		SendDlgItemMessageW(dialog, IDC_DIFF_FILES, WM_SETFONT, static_cast<WPARAM>(dialogFont), TRUE);
 		if (!LoadArchiveDiffEntries(*context)) {
 			SetDlgItemTextW(dialog, IDC_DIFF_STATUS, context->error.c_str());
 			EnableWindow(GetDlgItem(dialog, IDC_DIFF_FILES), FALSE);
 		} else {
 			for (const auto &entry : context->entries) {
-				const std::wstring label = entry.name + L"  ·  " + entry.status;
-				SendDlgItemMessageW(dialog, IDC_DIFF_FILES, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+				SendDlgItemMessageW(dialog, IDC_DIFF_FILES, LB_ADDSTRING, 0,
+					reinterpret_cast<LPARAM>(entry.name.c_str()));
 			}
 			if (!context->entries.empty()) {
 				SendDlgItemMessageW(dialog, IDC_DIFF_FILES, LB_SETCURSEL, 0, 0);
 				ShowArchiveDiffEntry(dialog, *context, 0);
 			}
 		}
-		LOGFONTW font{};
-		font.lfHeight = -MulDiv(9, GetWindowDPI(dialog), 72);
-		font.lfWeight = FW_NORMAL;
-		font.lfCharSet = DEFAULT_CHARSET;
-		font.lfQuality = CLEARTYPE_QUALITY;
-		lstrcpynW(font.lfFaceName, L"Consolas", COUNTOF(font.lfFaceName));
-		if (HFONT created = CreateFontIndirectW(&font)) {
-			context->font = created;
-			SendDlgItemMessageW(dialog, IDC_DIFF_TEXT, WM_SETFONT, reinterpret_cast<WPARAM>(created), TRUE);
-		}
 		LayoutArchiveDiff(dialog);
 		ApplyWebDAVDialogTheme(dialog);
 		CenterDlgInParent(dialog);
+		// The dialog manager may apply the final DPI-adjusted size after
+		// WM_INITDIALOG; lay out once more when the message queue is idle.
+		PostMessageW(dialog, RelayoutArchiveDiff, 0, 0);
 		return TRUE;
 	}
 	if (!context) return FALSE;
+	if (message == RelayoutArchiveDiff) {
+		LayoutArchiveDiff(dialog);
+		return TRUE;
+	}
 	if (message == WM_GETMINMAXINFO) {
 		auto *info = reinterpret_cast<MINMAXINFO *>(lParam);
 		const UINT dpi = GetWindowDPI(dialog);
@@ -1540,9 +1642,38 @@ INT_PTR CALLBACK ArchiveDiffDlgProc(HWND dialog, UINT message, WPARAM wParam, LP
 		info->ptMinTrackSize.y = MulDiv(260, dpi, USER_DEFAULT_SCREEN_DPI);
 		return TRUE;
 	}
-	if (message == WM_SIZE || message == WM_DPICHANGED) {
+	if (message == WM_DPICHANGED) {
+		// Apply the suggested rectangle before laying out, otherwise the
+		// dialog keeps the old client size and the close/status row can fall
+		// outside the visible client area.
+		const auto *suggested = reinterpret_cast<const RECT *>(lParam);
+		if (suggested) {
+			SetWindowPos(dialog, nullptr, suggested->left, suggested->top,
+				suggested->right - suggested->left, suggested->bottom - suggested->top,
+				SWP_NOZORDER | SWP_NOACTIVATE);
+		}
 		LayoutArchiveDiff(dialog);
 		return TRUE;
+	}
+	if (message == WM_SIZE) {
+		LayoutArchiveDiff(dialog);
+		return TRUE;
+	}
+	if (message == WM_MEASUREITEM) {
+		auto *item = reinterpret_cast<MEASUREITEMSTRUCT *>(lParam);
+		if (item->CtlID == IDC_DIFF_FILES) {
+			item->itemHeight = MulDiv(22, GetWindowDPI(dialog), USER_DEFAULT_SCREEN_DPI);
+			return TRUE;
+		}
+		return FALSE;
+	}
+	if (message == WM_DRAWITEM) {
+		const auto *item = reinterpret_cast<const DRAWITEMSTRUCT *>(lParam);
+		if (item->CtlID == IDC_DIFF_FILES) {
+			DrawArchiveDiffItem(*item, *context);
+			return TRUE;
+		}
+		return FALSE;
 	}
 	if (message == WM_CTLCOLORDLG || message == WM_CTLCOLORSTATIC || message == WM_CTLCOLOREDIT
 		|| message == WM_CTLCOLORLISTBOX || message == WM_CTLCOLORBTN) {
@@ -1553,11 +1684,6 @@ INT_PTR CALLBACK ArchiveDiffDlgProc(HWND dialog, UINT message, WPARAM wParam, LP
 			return draw;
 		}
 	}
-	if (message == WM_NCDESTROY) {
-		if (context->font) DeleteObject(context->font);
-		context->font = nullptr;
-		return FALSE;
-	}
 	if (message == WM_CLOSE) {
 		EndDialog(dialog, IDCANCEL);
 		return TRUE;
@@ -1567,6 +1693,13 @@ INT_PTR CALLBACK ArchiveDiffDlgProc(HWND dialog, UINT message, WPARAM wParam, LP
 	if (control == IDC_DIFF_FILES && HIWORD(wParam) == LBN_SELCHANGE) {
 		const int index = static_cast<int>(SendDlgItemMessageW(dialog, IDC_DIFF_FILES, LB_GETCURSEL, 0, 0));
 		ShowArchiveDiffEntry(dialog, *context, index);
+		return TRUE;
+	}
+	if (control == IDC_DIFF_COPY) {
+		const HWND edit = GetDlgItem(dialog, IDC_DIFF_TEXT);
+		SendMessageW(edit, EM_SETSEL, 0, -1);
+		SendMessageW(edit, WM_COPY, 0, 0);
+		SendMessageW(edit, EM_SETSEL, 0, 0);
 		return TRUE;
 	}
 	if (control == IDCANCEL) {
@@ -1587,6 +1720,10 @@ void ShowArchivePreview(HWND dialog, ConfigManagerContext &context, int index) {
 	if (!PersonalStorage_GetDataFolder(folder, BackupFolder, false)
 		|| !PathCombineW(path, folder, context.versions[static_cast<size_t>(index)].c_str())) return;
 	PersonalStorage_GetDataFolder(configDir, L"Config", false);
+	// The diff pane uses RichEdit 4.1 (Msftedit); load it once before the
+	// dialog template is created.
+	static const HMODULE richEdit = LoadLibraryW(L"Msftedit.dll");
+	(void)richEdit;
 	ArchiveDiffContext diff;
 	diff.archivePath = path;
 	diff.configDir = configDir;
