@@ -1,18 +1,30 @@
 // Personal command handlers, kept out of the upstream command switch.
+static void Personal_RebuildMenu(HWND hwnd) noexcept {
+	if (HMENU menu = MenuLayout_Create(g_hInstance, bPersonalMenuLayout)) {
+		HMENU old = hmenuMain;
+		hmenuMain = menu;
+		SetMenu(hwnd, bShowMenu ? menu : nullptr);
+		DestroyMenu(old);
+		Chrome_ClearPopupItems();
+		DrawMenuBar(hwnd);
+		Chrome_ApplyTheme();
+	}
+}
+
+static void Personal_ApplyPendingMenuLayout(HWND hwnd) noexcept {
+	Personal_RebuildMenu(hwnd);
+}
+
 static bool Personal_HandleCommand(HWND hwnd, UINT command) noexcept {
 	switch (command) {
 	case IDM_PERSONAL_MENU_LAYOUT:
-		if (HMENU menu = MenuLayout_Create(g_hInstance, !bPersonalMenuLayout)) {
-			HMENU old = hmenuMain;
-			bPersonalMenuLayout = !bPersonalMenuLayout;
-			hmenuMain = menu;
-			SetMenu(hwnd, bShowMenu ? menu : nullptr);
-			DestroyMenu(old);
-			Chrome_ClearPopupItems();
-			DrawMenuBar(hwnd);
-			Chrome_ApplyTheme();
-			PersonalSettings_SaveCurrent();
+		bPersonalMenuLayout = !bPersonalMenuLayout;
+		if (selectedPopup) {
+			bPendingMenuLayout = true;
+		} else {
+			Personal_RebuildMenu(hwnd);
 		}
+		PersonalSettings_SaveCurrent();
 		return true;
 	case IDM_PERSONAL_TABS:
 		if (!bPersonalTabs) {

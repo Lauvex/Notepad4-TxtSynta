@@ -88,6 +88,8 @@ static LRESULT CALLBACK SettingsMenuFilter(int code, WPARAM wParam, LPARAM lPara
 static void Chrome_ApplyTheme() noexcept;
 static void Chrome_DrawMenuBar() noexcept;
 static bool bPersonalMenuLayout;
+static bool bPendingMenuLayout;
+static void Personal_ApplyPendingMenuLayout(HWND hwnd) noexcept;
 static bool bPersonalTabs;
 static bool bPersonalSearch;
 static bool backupSettingsOnExit;
