@@ -22,11 +22,11 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include "PersonalStorage.h"
+#include "Personal/Storage/PersonalStorage.h"
 #include "Helpers.h"
 #include "DarkMode.h"
 #include "Styles.h"
-#include "PersonalThemes.h"
+#include "Personal/Theme/PersonalThemes.h"
 #include "resource.h"
 
 extern LANGID uiLanguage;
@@ -99,6 +99,17 @@ bool WritePassword(const WebDAVSettings &settings, LPCWSTR password) {
 
 void ProbeWebDAV(const WebDAVSettings &settings, DWORD &statusCode,
 	LPCWSTR passwordOverride = nullptr);
+bool ProbeWrite(const WebDAVSettings &settings, DWORD &statusCode, LPCWSTR passwordOverride);
+bool TransferWebDAV(const WebDAVSettings &settings, LPCWSTR localPath, LPCWSTR remoteKey, bool upload,
+	DWORD &statusCode, LPCWSTR method = nullptr, LPCWSTR passwordOverride = nullptr);
+bool ProbeWriteRaw(const WebDAVSettings &settings, LPCWSTR rootUrl, DWORD &statusCode, LPCWSTR passwordOverride);
+bool TransferWebDAVRaw(const WebDAVSettings &settings, LPCWSTR rootUrl, LPCWSTR localPath, LPCWSTR remoteKey,
+	bool upload, DWORD &statusCode, LPCWSTR method, LPCWSTR passwordOverride);
+bool EnsureFolderRaw(const WebDAVSettings &settings, LPCWSTR rootUrl, DWORD &statusCode, LPCWSTR passwordOverride);
+std::wstring ResolveWebDAVRoot(const WebDAVSettings &settings, LPCWSTR passwordOverride);
+void ResetWebDAVRootCache() noexcept;
+std::wstring BaseWebDAVURL(LPCWSTR url);
+std::wstring ChildWebDAVURL(LPCWSTR url);
 
 void ApplyWebDAVDialogTheme(HWND dialog) noexcept {
 	const bool dark = StyleTheme_IsDark(np2StyleTheme);
@@ -121,13 +132,33 @@ bool HasSavedPassword(const WebDAVSettings &settings) {
 	return saved;
 }
 
+// Password fields are never filled with the real secret again. When a credential
+// exists the empty field shows fixed password dots so the saved state is visible.
+constexpr LPCWSTR SavedPasswordMask = L"\x2022\x2022\x2022\x2022\x2022\x2022\x2022\x2022";
+
+bool IsMaskedPasswordText(LPCWSTR text) noexcept {
+	return text && lstrcmpW(text, SavedPasswordMask) == 0;
+}
+
+void SyncPasswordMask(HWND dialog, bool saved) {
+	WCHAR current[256]{};
+	GetDlgItemTextW(dialog, IDC_WEBDAV_PASSWORD, current, static_cast<int>(std::size(current)));
+	if (saved) {
+		if (!*current) SetDlgItemTextW(dialog, IDC_WEBDAV_PASSWORD, SavedPasswordMask);
+	} else if (IsMaskedPasswordText(current)) {
+		SetDlgItemTextW(dialog, IDC_WEBDAV_PASSWORD, L"");
+	}
+}
+
 void UpdateWebDAVCredentialStatus(HWND dialog) {
 	WebDAVSettings settings{};
 	ReadWebDAVFields(dialog, settings);
-	const LPCWSTR label = HasSavedPassword(settings)
+	const bool saved = HasSavedPassword(settings);
+	const LPCWSTR label = saved
 		? LocalText(L"Password saved. Leave the password field empty to keep it.", L"密码已保存。留空可继续使用已保存的密码。")
 		: LocalText(L"No password saved for this folder and user.", L"此地址和用户名尚未保存密码。");
 	SetDlgItemTextW(dialog, IDC_WEBDAV_CREDENTIAL_STATUS, label);
+	SyncPasswordMask(dialog, saved);
 }
 
 bool ReadAndValidateSettings(HWND dialog, WebDAVSettings &proposed) noexcept {
@@ -174,6 +205,18 @@ INT_PTR CALLBACK WebDAVDialogProc(HWND dialog, UINT message, WPARAM wParam, LPAR
 		UpdateWebDAVCredentialStatus(dialog);
 		return TRUE;
 	}
+	if (LOWORD(wParam) == IDC_WEBDAV_PASSWORD) {
+		if (HIWORD(wParam) == EN_SETFOCUS) {
+			WCHAR current[256]{};
+			GetDlgItemTextW(dialog, IDC_WEBDAV_PASSWORD, current, static_cast<int>(std::size(current)));
+			if (IsMaskedPasswordText(current)) SetDlgItemTextW(dialog, IDC_WEBDAV_PASSWORD, L"");
+			return TRUE;
+		}
+		if (HIWORD(wParam) == EN_KILLFOCUS) {
+			UpdateWebDAVCredentialStatus(dialog);
+			return TRUE;
+		}
+	}
 	if (LOWORD(wParam) == IDCANCEL) {
 		EndDialog(dialog, IDCANCEL);
 		return TRUE;
@@ -184,21 +227,52 @@ INT_PTR CALLBACK WebDAVDialogProc(HWND dialog, UINT message, WPARAM wParam, LPAR
 	if (!ReadAndValidateSettings(dialog, proposed)) return TRUE;
 	WCHAR password[256]{};
 	GetDlgItemTextW(dialog, IDC_WEBDAV_PASSWORD, password, static_cast<int>(std::size(password)));
+	if (IsMaskedPasswordText(password)) *password = L'\0';
 	if ((*password && !*proposed.user) || (!*password && *proposed.user && !HasSavedPassword(proposed))) {
 		SecureZeroMemory(password, sizeof(password));
 		ShowCenteredMessageBox(dialog, LocalText(L"Enter both the user name and password for this folder.",
 			L"请填写这个文件夹对应的用户名和密码。"), L"WebDAV", MB_OK | MB_ICONWARNING);
 		return TRUE;
 	}
+	LPCWSTR const passwordOverride = *password ? password : nullptr;
 	if (LOWORD(wParam) == IDC_WEBDAV_TEST) {
 		DWORD status = 0;
-		ProbeWebDAV(proposed, status, *password ? password : nullptr);
+		ProbeWebDAV(proposed, status, passwordOverride);
+		const bool readable = status == 207 || status == 200;
+		WCHAR resultMessage[512]{};
+		bool success = readable;
+		if (!readable) {
+			swprintf_s(resultMessage, LocalText(L"WebDAV connection failed (HTTP %lu).", L"WebDAV 连接失败（HTTP %lu）。"), status);
+		} else {
+			DWORD writeStatus = 0;
+			if (ProbeWrite(proposed, writeStatus, passwordOverride)) {
+				lstrcpyW(resultMessage, LocalText(L"WebDAV connection succeeded: the backup folder is readable and writable.",
+					L"WebDAV 连接成功：备份文件夹可读可写。"));
+			} else if (writeStatus == HTTP_STATUS_NOT_FOUND || writeStatus == HTTP_STATUS_FORBIDDEN) {
+				swprintf_s(resultMessage, LocalText(
+					L"The server did not allow creating backup files (HTTP %lu). Check the account permissions.",
+					L"服务器不允许创建备份文件（HTTP %lu）。请检查账号权限。"), writeStatus);
+				success = false;
+			} else {
+				swprintf_s(resultMessage, LocalText(L"WebDAV is readable, but the write test failed (HTTP %lu).",
+					L"WebDAV 可以读取，但写入测试失败（HTTP %lu）。"), writeStatus);
+				success = false;
+			}
+		}
 		SecureZeroMemory(password, sizeof(password));
-		WCHAR resultMessage[160]{};
-		const bool success = status == 207 || status == 200;
-		if (success) lstrcpyW(resultMessage, LocalText(L"WebDAV connection succeeded.", L"WebDAV 连接成功。"));
-		else swprintf_s(resultMessage, LocalText(L"WebDAV connection failed (HTTP %lu).", L"WebDAV 连接失败（HTTP %lu）。"), status);
 		ShowCenteredMessageBox(dialog, resultMessage, L"WebDAV", MB_OK | (success ? MB_ICONINFORMATION : MB_ICONERROR));
+		return TRUE;
+	}
+
+	DWORD writeStatus = 0;
+	if (*proposed.user && !ProbeWrite(proposed, writeStatus, passwordOverride)
+		&& (writeStatus == HTTP_STATUS_NOT_FOUND || writeStatus == HTTP_STATUS_FORBIDDEN)) {
+		SecureZeroMemory(password, sizeof(password));
+		WCHAR message[256]{};
+		swprintf_s(message, LocalText(
+			L"Could not create backup files in the WebDAV folder (HTTP %lu).",
+			L"无法在 WebDAV 文件夹中创建备份文件（HTTP %lu）。"), writeStatus);
+		ShowCenteredMessageBox(dialog, message, L"WebDAV", MB_OK | MB_ICONERROR);
 		return TRUE;
 	}
 	if (*password && !WritePassword(proposed, password)) {
@@ -208,16 +282,19 @@ INT_PTR CALLBACK WebDAVDialogProc(HWND dialog, UINT message, WPARAM wParam, LPAR
 	}
 	SecureZeroMemory(password, sizeof(password));
 	*settings = proposed;
+	ResetWebDAVRootCache();
 	EndDialog(dialog, IDOK);
 	return TRUE;
 }
 
-bool TransferWebDAV(const WebDAVSettings &settings, LPCWSTR localPath, LPCWSTR remoteKey, bool upload,
-	DWORD &statusCode, LPCWSTR method = nullptr) {
+bool TransferWebDAVRaw(const WebDAVSettings &settings, LPCWSTR rootUrl, LPCWSTR localPath, LPCWSTR remoteKey,
+	bool upload, DWORD &statusCode, LPCWSTR method, LPCWSTR passwordOverride) {
 	statusCode = 0;
 	const bool listing = method && lstrcmpW(method, L"PROPFIND") == 0;
 	const bool deleting = method && lstrcmpW(method, L"DELETE") == 0;
-	if (!*settings.url || (!deleting && (!localPath || !*localPath)) || (!listing && (!remoteKey || !*remoteKey))) return false;
+	const bool collection = method && lstrcmpW(method, L"MKCOL") == 0;
+	if (!rootUrl || !*rootUrl || (!deleting && !collection && (!localPath || !*localPath))
+		|| (!listing && !deleting && !collection && (!remoteKey || !*remoteKey))) return false;
 	WCHAR host[256]{}, object[1024]{}, extra[1024]{};
 	URL_COMPONENTSW parts{};
 	parts.dwStructSize = sizeof(parts);
@@ -227,12 +304,12 @@ bool TransferWebDAV(const WebDAVSettings &settings, LPCWSTR localPath, LPCWSTR r
 	parts.dwUrlPathLength = static_cast<DWORD>(std::size(object));
 	parts.lpszExtraInfo = extra;
 	parts.dwExtraInfoLength = static_cast<DWORD>(std::size(extra));
-	if (!WinHttpCrackUrl(settings.url, 0, 0, &parts)) return false;
+	if (!WinHttpCrackUrl(rootUrl, 0, 0, &parts)) return false;
 	if (parts.nScheme != INTERNET_SCHEME_HTTPS && (parts.nScheme != INTERNET_SCHEME_HTTP || *settings.user)) return false;
 	if (*extra) return false;
 	std::wstring resource = *object ? object : L"/";
 	if (resource.back() != L'/') resource += L'/';
-	if (!listing) resource += EscapePathPart(remoteKey);
+	if (!listing && !collection) resource += EscapePathPart(remoteKey);
 	HINTERNET session = WinHttpOpen(L"Notepad4-TxtSyntax/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
 		WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
 	if (!session) return false;
@@ -255,15 +332,20 @@ bool TransferWebDAV(const WebDAVSettings &settings, LPCWSTR localPath, LPCWSTR r
 			return false;
 		}
 		length = size.LowPart;
-	} else if (!deleting) {
+	} else if (!deleting && !collection) {
 		file = CreateFileW(localPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 	}
-	bool success = request && (deleting || file != INVALID_HANDLE_VALUE);
+	bool success = request && (deleting || collection || file != INVALID_HANDLE_VALUE);
 	if (success && listing) {
 		success = WinHttpAddRequestHeaders(request, L"Depth: 1", DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD) != FALSE;
 	}
 	std::wstring password;
-	if (success && *settings.user && ReadPassword(settings, password)) {
+	if (passwordOverride) {
+		password = passwordOverride;
+	} else if (success && *settings.user) {
+		ReadPassword(settings, password);
+	}
+	if (success && *settings.user && !password.empty()) {
 		if (upload) {
 			// Authenticate before sending the body. A server may reject an
 			// unauthenticated PUT before WinHTTP can replay its streamed body.
@@ -308,7 +390,7 @@ bool TransferWebDAV(const WebDAVSettings &settings, LPCWSTR localPath, LPCWSTR r
 		break;
 	}
 	if (success) success = statusCode >= 200 && statusCode < 300;
-	if (success && !upload && !deleting) {
+	if (success && !upload && !deleting && !collection) {
 		char buffer[65536];
 		for (;;) {
 			DWORD received = 0;
@@ -326,9 +408,103 @@ bool TransferWebDAV(const WebDAVSettings &settings, LPCWSTR localPath, LPCWSTR r
 	return success;
 }
 
-void ProbeWebDAV(const WebDAVSettings &settings, DWORD &statusCode,
-	LPCWSTR passwordOverride) {
+std::wstring BaseWebDAVURL(LPCWSTR url) {
+	std::wstring base = url ? url : L"";
+	if (!base.empty() && base.back() != L'/') base += L'/';
+	return base;
+}
+
+std::wstring ChildWebDAVURL(LPCWSTR url) {
+	std::wstring base = url ? url : L"";
+	if (base.empty()) return base;
+	while (base.size() > 1 && base.back() == L'/') base.pop_back();
+	const size_t slash = base.find_last_of(L'/');
+	const std::wstring last = slash == std::wstring::npos ? base : base.substr(slash + 1);
+	if (_wcsicmp(last.c_str(), L"Notepad4-TxtSyntax") == 0) return base + L"/";
+	if (base.back() != L'/') base += L'/';
+	base += L"Notepad4-TxtSyntax/";
+	return base;
+}
+
+bool EnsureFolderRaw(const WebDAVSettings &settings, LPCWSTR rootUrl, DWORD &statusCode, LPCWSTR passwordOverride) {
 	statusCode = 0;
+	if (TransferWebDAVRaw(settings, rootUrl, nullptr, nullptr, false, statusCode, L"MKCOL", passwordOverride)) return true;
+	return statusCode == 405 || statusCode == 301 || statusCode == 200;
+}
+
+bool ProbeWriteRaw(const WebDAVSettings &settings, LPCWSTR rootUrl, DWORD &statusCode, LPCWSTR passwordOverride) {
+	WCHAR folder[MAX_PATH]{}, local[MAX_PATH]{};
+	if (!PersonalStorage_GetDataFolder(folder, L"Recovery", true)
+		|| !GetTempFileNameW(folder, L"N4W", 0, local)) return false;
+	HANDLE file = CreateFileW(local, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (file == INVALID_HANDLE_VALUE) return false;
+	const char payload[] = "notepad4 write test";
+	DWORD written = 0;
+	const bool wrote = WriteFile(file, payload, sizeof(payload) - 1, &written, nullptr) != FALSE;
+	CloseHandle(file);
+	bool success = false;
+	if (wrote) {
+		GUID guid{};
+		WCHAR name[64]{};
+		if (SUCCEEDED(CoCreateGuid(&guid))) {
+			swprintf_s(name, L"Notepad4-WriteTest-%08lX.tmp", guid.Data1);
+			success = TransferWebDAVRaw(settings, rootUrl, local, name, true, statusCode, nullptr, passwordOverride);
+			if (success) {
+				DWORD deleteStatus = 0;
+				TransferWebDAVRaw(settings, rootUrl, nullptr, name, false, deleteStatus, L"DELETE", passwordOverride);
+			}
+		}
+	}
+	DeleteFileW(local);
+	return success;
+}
+
+// Choose the storage folder once per server address: prefer the dedicated
+// Notepad4-TxtSyntax collection, but fall back to the configured folder when the
+// server cannot create collections there. This keeps the provider address as the
+// user entered it and works for providers that do (or do not) allow a writable root.
+std::wstring webdavCachedBase;
+std::wstring webdavCachedRoot;
+
+void ResetWebDAVRootCache() noexcept {
+	webdavCachedBase.clear();
+	webdavCachedRoot.clear();
+}
+
+std::wstring ResolveWebDAVRoot(const WebDAVSettings &settings, LPCWSTR passwordOverride) {
+	const std::wstring base = BaseWebDAVURL(settings.url);
+	if (base.empty()) return base;
+	if (!webdavCachedRoot.empty() && webdavCachedBase == base) return webdavCachedRoot;
+	const std::wstring child = ChildWebDAVURL(base.c_str());
+	DWORD status = 0;
+	if (!child.empty()) {
+		EnsureFolderRaw(settings, child.c_str(), status, passwordOverride);
+		if (ProbeWriteRaw(settings, child.c_str(), status, passwordOverride)) {
+			webdavCachedBase = base;
+			webdavCachedRoot = child;
+			return webdavCachedRoot;
+		}
+	}
+	if (ProbeWriteRaw(settings, base.c_str(), status, passwordOverride)) {
+		webdavCachedBase = base;
+		webdavCachedRoot = base;
+		return webdavCachedRoot;
+	}
+	webdavCachedBase = base;
+	webdavCachedRoot = child;
+	return webdavCachedRoot;
+}
+
+bool TransferWebDAV(const WebDAVSettings &settings, LPCWSTR localPath, LPCWSTR remoteKey, bool upload,
+	DWORD &statusCode, LPCWSTR method, LPCWSTR passwordOverride) {
+	const std::wstring root = ResolveWebDAVRoot(settings, passwordOverride);
+	return TransferWebDAVRaw(settings, root.c_str(), localPath, remoteKey, upload, statusCode, method, passwordOverride);
+}
+
+void ProbeWebDAV(const WebDAVSettings &settings, DWORD &statusCode, LPCWSTR passwordOverride) {
+	statusCode = 0;
+	const std::wstring root = ResolveWebDAVRoot(settings, passwordOverride);
+	if (root.empty()) return;
 	WCHAR host[256]{}, object[1024]{}, extra[1024]{};
 	URL_COMPONENTSW parts{};
 	parts.dwStructSize = sizeof(parts);
@@ -338,7 +514,7 @@ void ProbeWebDAV(const WebDAVSettings &settings, DWORD &statusCode,
 	parts.dwUrlPathLength = static_cast<DWORD>(std::size(object));
 	parts.lpszExtraInfo = extra;
 	parts.dwExtraInfoLength = static_cast<DWORD>(std::size(extra));
-	if (!WinHttpCrackUrl(settings.url, 0, 0, &parts) || *extra
+	if (!WinHttpCrackUrl(root.c_str(), 0, 0, &parts) || *extra
 		|| (parts.nScheme != INTERNET_SCHEME_HTTPS && (parts.nScheme != INTERNET_SCHEME_HTTP || *settings.user))) return;
 	std::wstring resource = *object ? object : L"/";
 	if (resource.back() != L'/') resource += L'/';
@@ -383,6 +559,11 @@ void ProbeWebDAV(const WebDAVSettings &settings, DWORD &statusCode,
 	WinHttpCloseHandle(session);
 }
 
+bool ProbeWrite(const WebDAVSettings &settings, DWORD &statusCode, LPCWSTR passwordOverride) {
+	const std::wstring root = ResolveWebDAVRoot(settings, passwordOverride);
+	return ProbeWriteRaw(settings, root.c_str(), statusCode, passwordOverride);
+}
+
 constexpr LPCWSTR ConfigFileNames[] = {
 	L"Notepad4.ini", L"Notepad4 DarkTheme.ini", L"Notepad4 Solarized Light.ini",
 	L"Notepad4 Tango Warm Dark.ini", L"Notepad4 Gruvbox Dark.ini",
@@ -396,11 +577,15 @@ constexpr LPCWSTR ConfigFileNames[] = {
 	L"Notepad4 Plum Light.ini",
 	L"Notepad4 Plum Dark.ini",
 	L"Notepad4 Sandstone Light.ini",
-	L"Notepad4 Sandstone Dark.ini"
+	L"Notepad4 Sandstone Dark.ini",
+	L"Notepad4 Custom 1.ini", L"Notepad4 Custom 2.ini", L"Notepad4 Custom 3.ini",
+	L"SyntaxConfigs", // Virtual archive entry, not a file in the Config directory.
 };
 constexpr unsigned char ConfigArchiveMagic[] = {'N', '4', 'C', 'F', 'G', '0', '1', 0};
 constexpr size_t MaxConfigFileSize = 4 * 1024 * 1024;
 constexpr size_t MaxConfigArchiveSize = 32 * 1024 * 1024;
+constexpr uint32_t SyntaxConfigIndex = static_cast<uint32_t>(std::size(ConfigFileNames) - 1);
+constexpr uint32_t SyntaxConfigFile = 1u << SyntaxConfigIndex;
 
 constexpr uint32_t AllConfigFiles = (1u << std::size(ConfigFileNames)) - 1;
 // Archive file indexes are fixed for compatibility with existing .n4cfg files.
@@ -411,7 +596,8 @@ constexpr struct {
 	uint32_t files;
 } ConfigRestoreModules[] = {
 	{IDC_CONFIG_RESTORE_EDITOR, EditorConfigFile},
-	{IDC_CONFIG_RESTORE_THEMES, AllConfigFiles & ~(EditorConfigFile | MatepathConfigFile)},
+	{IDC_CONFIG_RESTORE_THEMES, AllConfigFiles & ~(EditorConfigFile | MatepathConfigFile | SyntaxConfigFile)},
+	{IDC_CONFIG_RESTORE_SYNTAX, SyntaxConfigFile},
 	{IDC_CONFIG_RESTORE_MATEPATH, MatepathConfigFile},
 };
 
@@ -483,6 +669,88 @@ uint32_t ConfigChecksum(const std::vector<unsigned char> &bytes) noexcept {
 	return value;
 }
 
+struct SyntaxBackupFile {
+	uint32_t group;
+	std::string name;
+	std::vector<unsigned char> bytes;
+};
+
+constexpr LPCWSTR SyntaxFolders[] = {L"Syntax\\Overrides", L"Syntax\\Custom"};
+
+bool IsSyntaxBackupName(std::string_view name) noexcept {
+	if (name.size() <= 4 || name.size() > 52 || !name.ends_with(".ini")) return false;
+	name.remove_suffix(4);
+	return std::all_of(name.begin(), name.end(), [](char ch) {
+		return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+			|| (ch >= '0' && ch <= '9') || ch == '-';
+	});
+}
+
+bool BuildSyntaxBackup(LPCWSTR configDir, std::vector<unsigned char> &bytes) {
+	std::vector<SyntaxBackupFile> files;
+	size_t total = 4;
+	for (uint32_t group = 0; group < COUNTOF(SyntaxFolders); ++group) {
+		WCHAR directory[MAX_PATH]{}, glob[MAX_PATH]{};
+		if (!PathCombineW(directory, configDir, SyntaxFolders[group])
+			|| !PathCombineW(glob, directory, L"*.ini")) return false;
+		WIN32_FIND_DATAW info{};
+		const HANDLE search = FindFirstFileW(glob, &info);
+		if (search == INVALID_HANDLE_VALUE) continue;
+		bool ok = true;
+		do {
+			if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+			const std::wstring_view wide(info.cFileName);
+			if (std::any_of(wide.begin(), wide.end(), [](WCHAR ch) { return ch > 127; })) continue;
+			std::string name(wide.size(), '\0');
+			std::transform(wide.begin(), wide.end(), name.begin(), [](WCHAR ch) { return static_cast<char>(ch); });
+			if (!IsSyntaxBackupName(name)) continue;
+			WCHAR path[MAX_PATH]{};
+			SyntaxBackupFile entry{group, name, {}};
+			ok = PathCombineW(path, directory, info.cFileName)
+				&& ReadAllBytes(path, entry.bytes, MaxConfigFileSize)
+				&& total + 12 + name.size() + entry.bytes.size() <= MaxConfigFileSize;
+			if (!ok) break;
+			total += 12 + name.size() + entry.bytes.size();
+			files.push_back(std::move(entry));
+		} while (FindNextFileW(search, &info));
+		FindClose(search);
+		if (!ok) return false;
+	}
+	if (files.empty()) return true;
+	std::sort(files.begin(), files.end(), [](const auto &left, const auto &right) {
+		return left.group != right.group ? left.group < right.group : left.name < right.name;
+	});
+	PutU32(bytes, static_cast<uint32_t>(files.size()));
+	for (const auto &file : files) {
+		PutU32(bytes, file.group);
+		PutU32(bytes, static_cast<uint32_t>(file.name.size()));
+		PutU32(bytes, static_cast<uint32_t>(file.bytes.size()));
+		bytes.insert(bytes.end(), file.name.begin(), file.name.end());
+		bytes.insert(bytes.end(), file.bytes.begin(), file.bytes.end());
+	}
+	return true;
+}
+
+bool ParseSyntaxBackup(const std::vector<unsigned char> &bytes, std::vector<SyntaxBackupFile> &files) {
+	size_t offset = 0;
+	uint32_t count = 0;
+	if (!TakeU32(bytes, offset, count) || count > bytes.size() / 17) return false;
+	for (uint32_t i = 0; i < count; ++i) {
+		uint32_t group = 0, nameSize = 0, length = 0;
+		if (!TakeU32(bytes, offset, group) || !TakeU32(bytes, offset, nameSize) || !TakeU32(bytes, offset, length)
+			|| group >= COUNTOF(SyntaxFolders) || nameSize > bytes.size() - offset) return false;
+		const std::string name(bytes.begin() + offset, bytes.begin() + offset + nameSize);
+		offset += nameSize;
+		if (!IsSyntaxBackupName(name) || length > bytes.size() - offset) return false;
+		if (std::any_of(files.begin(), files.end(), [&](const auto &entry) {
+			return entry.group == group && _stricmp(entry.name.c_str(), name.c_str()) == 0;
+		})) return false;
+		files.push_back({group, name, {bytes.begin() + offset, bytes.begin() + offset + length}});
+		offset += length;
+	}
+	return offset == bytes.size();
+}
+
 bool ParseConfigArchive(const std::vector<unsigned char> &archive, std::vector<ConfigFileData> &files) {
 	if (archive.size() < sizeof(ConfigArchiveMagic) + 4
 		|| memcmp(archive.data(), ConfigArchiveMagic, sizeof(ConfigArchiveMagic)) != 0) return false;
@@ -512,10 +780,15 @@ bool BuildConfigArchive(std::vector<unsigned char> &archive, uint32_t selected) 
 	uint32_t count = 0;
 	for (uint32_t i = 0; i < std::size(ConfigFileNames); ++i) {
 		if (!(selected & (1u << i))) continue;
-		WCHAR source[MAX_PATH]{};
-		if (!PathCombineW(source, configDir, ConfigFileNames[i]) || !PathFileExistsW(source)) continue;
 		std::vector<unsigned char> bytes;
-		if (!ReadAllBytes(source, bytes, MaxConfigFileSize) && i < 7) return false;
+		if (i == SyntaxConfigIndex) {
+			if (!BuildSyntaxBackup(configDir, bytes)) return false;
+			if (bytes.empty()) continue;
+		} else {
+			WCHAR source[MAX_PATH]{};
+			if (!PathCombineW(source, configDir, ConfigFileNames[i]) || !PathFileExistsW(source)) continue;
+			if (!ReadAllBytes(source, bytes, MaxConfigFileSize) && i < 7) return false;
+		}
 		PutU32(archive, i);
 		PutU32(archive, static_cast<uint32_t>(bytes.size()));
 		PutU32(archive, ConfigChecksum(bytes));
@@ -689,22 +962,38 @@ bool ApplyConfigArchive(LPCWSTR path, uint32_t selected, uint32_t &applied) {
 		std::wstring path;
 		std::vector<unsigned char> previous;
 		bool existed;
-		const ConfigFileData &replacement;
+		uint32_t index;
+		const std::vector<unsigned char> *replacement;
 	};
 	std::vector<RestoreFile> restore;
+	std::vector<SyntaxBackupFile> syntaxFiles;
+	const auto addFile = [&](LPCWSTR target, uint32_t index, const std::vector<unsigned char> &replacement) {
+		WritePrivateProfileStringW(nullptr, nullptr, nullptr, target);
+		auto &item = restore.emplace_back(RestoreFile{target, {}, PathFileExistsW(target) != FALSE, index, &replacement});
+		return !item.existed || ReadAllBytes(target, item.previous, MaxConfigFileSize);
+	};
 	for (const ConfigFileData &file : files) {
 		if (!(selected & (1u << file.index))) continue;
+		if (file.index == SyntaxConfigIndex) {
+			if (!ParseSyntaxBackup(file.bytes, syntaxFiles)) return false;
+			for (const auto &syntax : syntaxFiles) {
+				WCHAR directory[MAX_PATH]{}, target[MAX_PATH]{};
+				const std::wstring name(syntax.name.begin(), syntax.name.end());
+				if (!PathCombineW(directory, configDir, SyntaxFolders[syntax.group])
+					|| (!PathIsDirectoryW(directory) && SHCreateDirectoryExW(nullptr, directory, nullptr) != ERROR_SUCCESS)
+					|| !PathCombineW(target, directory, name.c_str())
+					|| !addFile(target, file.index, syntax.bytes)) return false;
+			}
+			continue;
+		}
 		WCHAR target[MAX_PATH]{};
-		if (!PathCombineW(target, configDir, ConfigFileNames[file.index])) return false;
-		WritePrivateProfileStringW(nullptr, nullptr, nullptr, target);
-		auto &item = restore.emplace_back(RestoreFile{target, {}, PathFileExistsW(target) != FALSE, file});
-		if (item.existed && !ReadAllBytes(target, item.previous, MaxConfigFileSize)) return false;
+		if (!PathCombineW(target, configDir, ConfigFileNames[file.index]) || !addFile(target, file.index, file.bytes)) return false;
 	}
 	if (restore.empty()) return false;
 	applied = 0;
 	for (size_t index = 0; index < restore.size(); ++index) {
 		const auto &item = restore[index];
-		if (!WriteAllBytesAtomic(item.path.c_str(), item.replacement.bytes)) {
+		if (!WriteAllBytesAtomic(item.path.c_str(), *item.replacement)) {
 			while (index) {
 				const auto &previous = restore[--index];
 				if (previous.existed) WriteAllBytesAtomic(previous.path.c_str(), previous.previous);
@@ -715,7 +1004,7 @@ bool ApplyConfigArchive(LPCWSTR path, uint32_t selected, uint32_t &applied) {
 			return false;
 		}
 		WritePrivateProfileStringW(nullptr, nullptr, nullptr, item.path.c_str());
-		applied |= 1u << item.replacement.index;
+		applied |= 1u << item.index;
 	}
 	return true;
 }
@@ -844,7 +1133,10 @@ bool PickBackupFile(HWND dialog, LPWSTR path, bool exporting) {
 	picker.lpstrFilter = L"Notepad4 settings (*.n4cfg)\0*.n4cfg\0\0";
 	picker.lpstrDefExt = L"n4cfg";
 	picker.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | (exporting ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
-	return (exporting ? GetSaveFileNameW(&picker) : GetOpenFileNameW(&picker)) != FALSE;
+	DialogHook_Start(DialogRefData_CenterParent);
+	const BOOL result = exporting ? GetSaveFileNameW(&picker) : GetOpenFileNameW(&picker);
+	DialogHook_Stop();
+	return result != FALSE;
 }
 
 uint32_t SelectedRestoreFiles(HWND dialog) noexcept {
@@ -951,8 +1243,14 @@ void BackUpFromDialog(HWND dialog, ConfigManagerContext &context) {
 			&& UploadVersion(context.cloud, path, name.c_str(), context.limit, status, &pruned);
 		DeleteFileW(path);
 		if (!uploaded) {
-			WCHAR message[160]{};
-			swprintf_s(message, LocalText(L"WebDAV upload failed (HTTP %lu).", L"WebDAV 上传失败（HTTP %lu）。"), status);
+			WCHAR message[256]{};
+			if (status == HTTP_STATUS_NOT_FOUND || status == HTTP_STATUS_FORBIDDEN) {
+				swprintf_s(message, LocalText(
+					L"WebDAV upload failed (HTTP %lu). The server did not allow creating the backup folder; check the account permissions.",
+					L"WebDAV 上传失败（HTTP %lu）。服务器不允许创建备份文件夹，请检查账号权限。"), status);
+			} else {
+				swprintf_s(message, LocalText(L"WebDAV upload failed (HTTP %lu).", L"WebDAV 上传失败（HTTP %lu）。"), status);
+			}
 			ShowCenteredMessageBox(dialog, message, title, MB_OK | MB_ICONERROR);
 		} else {
 			ShowCenteredMessageBox(dialog, pruned ? LocalText(L"WebDAV backup saved.", L"WebDAV 备份已保存。")
@@ -1096,7 +1394,7 @@ void PersonalStorage_BackupOnExit(const WebDAVSettings *cloud) noexcept {
 void PersonalStorage_ShowConfigManager(HINSTANCE instance, HWND parent, const WebDAVSettings &cloud,
 	bool &cloudEnabled, bool &backupOnExit, PersonalStorage_ApplySettings applySettings) noexcept {
 	ConfigManagerContext context{cloud, cloudEnabled, backupOnExit, applySettings};
-	DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_CONFIG_MANAGER), parent, ConfigManagerDialogProc, reinterpret_cast<LPARAM>(&context));
+	ThemedDialogBoxParam(instance, MAKEINTRESOURCEW(IDD_CONFIG_MANAGER), parent, ConfigManagerDialogProc, reinterpret_cast<LPARAM>(&context));
 }
 
 bool PersonalStorage_ResetSettings() noexcept {
@@ -1105,8 +1403,8 @@ bool PersonalStorage_ResetSettings() noexcept {
 		|| !PersonalStorage_GetDataFolder(folder, L"Config", true)
 		|| !PathCombineW(pending, folder, L"PendingImport.n4cfg")) return false;
 	std::vector<unsigned char> archive(std::begin(ConfigArchiveMagic), std::end(ConfigArchiveMagic));
-	PutU32(archive, static_cast<uint32_t>(std::size(ConfigFileNames)));
-	for (uint32_t i = 0; i < std::size(ConfigFileNames); ++i) {
+	PutU32(archive, SyntaxConfigIndex);
+	for (uint32_t i = 0; i < SyntaxConfigIndex; ++i) {
 		std::vector<unsigned char> bytes;
 		WCHAR source[MAX_PATH]{};
 		const std::wstring name = std::wstring(ConfigFileNames[i]) + L"-default";
@@ -1129,6 +1427,6 @@ void PersonalStorage_ApplyPendingImport() noexcept {
 }
 
 bool PersonalStorage_ConfigureWebDAV(HINSTANCE instance, HWND parent, WebDAVSettings &settings) noexcept {
-	return DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_WEBDAV_SETTINGS), parent,
+	return ThemedDialogBoxParam(instance, MAKEINTRESOURCEW(IDD_WEBDAV_SETTINGS), parent,
 		WebDAVDialogProc, reinterpret_cast<LPARAM>(&settings)) == IDOK;
 }

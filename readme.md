@@ -17,7 +17,9 @@
 - **TXT Syntax 高亮**。打开 `.txt` 文件即可区分章节标题、列表、链接、日期和数字。按 `F12` 可选择其他语法。
 - **多标签页**。在一个窗口打开多个文档，支持固定、拖拽排序和切回已打开的文件。开关位于 **设置 → 个人功能 → 多标签页**。
 - **全局搜索**。按 `Ctrl+Shift+Q` 搜索菜单命令、已打开的标签及其正文和最近文件，可直接执行命令或跳转。
-- **菜单与主题**。在 **设置 → 按功能分组的菜单** 切换布局。主题入口位于官方布局的 **语法高亮 → 主题风格**，或分组布局的 **设置 → 主题风格**。
+- **菜单与主题**。默认使用按功能分组的菜单，可在 **设置 → 按功能分组的菜单** 切换布局。主题入口位于分组布局的 **设置 → 主题风格**，或官方布局的 **语法高亮 → 主题风格**。
+- **自定义主题**。内置主题可直接应用。在 **主题风格 → 管理主题** 中选中内置主题，点 **复制到自定义** 并选择 3 个槽位之一，再调颜色、名称或打开 INI。更改会实时预览到示例和主窗口，保存后写入该槽位。旧版在内置主题上保存的改色，会随该主题复制到自定义槽位。
+- **多标签页**。在 **设置 → 个人功能 → 多标签页** 开启后，从资源管理器打开的文件会进入已有窗口的标签页。重复打开同一文件会切回原标签。窗口空间不足时，可在标签栏滚动或从右侧列表直接选择文档。
 - **全部设置**。从 **设置 → 全部设置** 按分类或关键词查找设置。支持的开关可按单项或分类即时重置，全部恢复默认将在下次启动时生效。
 - **快捷键汇总**。从 **帮助 → 快捷键汇总** 按键位、操作名称或菜单路径搜索，也可按窗口或使用场景筛选。
 - **状态栏编码入口**。单击状态栏的编码名称，为当前文档选择编码。
@@ -69,7 +71,7 @@
 
 1. 从 [GitHub Releases](https://github.com/Lauvex/Notepad4-TxtSyntax/releases) 下载便携 ZIP，解压后运行 `Notepad4.exe`。
 2. 需要切换语言时，从设置菜单打开「语言」，选择简体中文或英文后重启。官方菜单布局的语言入口位于「外观」下。
-3. 打开 `.txt` 文档使用 TXT Syntax。在 **帮助 → 个人版功能与设置位置** 查看新增功能入口。
+3. 打开 `.txt` 文档使用 TXT Syntax。在 **帮助 → 个人版功能与设置** 查看新增功能入口。
 
 ### 全局搜索
 
@@ -93,7 +95,7 @@
 | 设置 | 首次使用 |
 | --- | --- |
 | `.txt` 的语法高亮 | TXT Syntax |
-| 菜单布局和界面主题 | 官方菜单布局、官方浅色主题 |
+| 菜单布局和界面主题 | 按功能分组的菜单、官方浅色主题 |
 | 多标签页和全局搜索 | 开启 |
 | 界面语言 | 跟随系统，提供简体中文和英文 |
 | 退出时备份设置 | 开启，有变化时生成本地备份 |
@@ -132,11 +134,11 @@ Notepad4-TxtSyntax/
 | 模块 | 主要改动 |
 | --- | --- |
 | **TXT Syntax** | [LexTxtSyntax.cxx](scintilla/lexers/LexTxtSyntax.cxx) 实现词法规则，[stlTxtSyntax.cpp](src/EditLexers/stlTxtSyntax.cpp) 注册扩展名、关键字和样式。 |
-| **标签页** | [TabBar.cpp](src/TabBar.cpp) 负责尺寸、绘制与按钮命中，[Notepad4.cpp](src/Notepad4.cpp) 管理文档状态和文件命令。 |
-| **菜单与主题** | [MenuLayout.cpp](src/MenuLayout.cpp) 组织菜单，[PersonalThemes.cpp](src/PersonalThemes.cpp) 处理窗口配色、菜单与状态栏绘制，[Styles.cpp](src/Styles.cpp) 应用编辑区及语法样式。 |
-| **搜索与设置** | [GlobalSearch.cpp](src/GlobalSearch.cpp) 负责全局搜索，[SettingsDialog.cpp](src/SettingsDialog.cpp) 管理全部设置的分类、表单和重置。 |
+| **菜单与主题** | [MenuLayout.cpp](src/Personal/Settings/MenuLayout.cpp) 组织菜单，[PersonalThemes.cpp](src/Personal/Theme/PersonalThemes.cpp) 管理预设与窗口配色，[ThemeEditor.cpp](src/Personal/Theme/ThemeEditor.cpp) 实现管理窗口，[Styles.cpp](src/Styles.cpp) 应用编辑区及语法样式。 |
+| **多标签页** | [TabStrip.cpp](src/Personal/Tabs/TabStrip.cpp) 负责标签栏布局与绘制，[TabOpenRouter.cpp](src/Personal/Tabs/TabOpenRouter.cpp) 负责进程间文件转交。 |
+| **搜索与设置** | [GlobalSearch.cpp](src/Personal/Search/GlobalSearch.cpp) 负责全局搜索，[SettingsDialog.cpp](src/Personal/Settings/SettingsDialog.cpp) 管理全部设置的分类、表单和重置。 |
 | **帮助与提示** | [Dialogs.cpp](src/Dialogs.cpp) 负责快捷键汇总和主页链接，[DarkMode.cpp](src/DarkMode.cpp) 与 [Helpers.cpp](src/Helpers.cpp) 让确认框和状态提示相对触发窗口居中。 |
-| **备份与配置** | [PersonalStorage.cpp](src/PersonalStorage.cpp) 管理本地与 WebDAV 版本、恢复归档和凭据，[matepath.cpp](matepath/src/matepath.cpp) 接入统一配置目录。 |
+| **备份与配置** | [PersonalStorage.cpp](src/Personal/Storage/PersonalStorage.cpp) 管理本地与 WebDAV 版本、恢复归档和凭据，[matepath.cpp](matepath/src/matepath.cpp) 接入统一配置目录。 |
 | **语言与构建** | 英文和简中分别使用 [Notepad4.rc](src/Notepad4.rc) 与 [简中资源](locale/zh-Hans/Notepad4.rc)。Visual Studio 和 MinGW 构建入口分别在 [build/VisualStudio](build/VisualStudio) 与 [build/mingw](build/mingw)。 |
 
 ## 从源码构建

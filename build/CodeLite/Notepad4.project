@@ -302,12 +302,6 @@
     <File Name="../../src/EditAutoC.cpp"/>
     <File Name="../../src/EditEncoding.cpp"/>
     <File Name="../../src/Helpers.cpp"/>
-    <File Name="../../src/GlobalSearch.cpp"/>
-    <File Name="../../src/MenuLayout.cpp"/>
-    <File Name="../../src/PersonalStorage.cpp"/>
-    <File Name="../../src/PersonalThemes.cpp"/>
-    <File Name="../../src/SettingsDialog.cpp"/>
-    <File Name="../../src/TabBar.cpp"/>
     <File Name="../../src/Notepad4.cpp"/>
     <File Name="../../src/Styles.cpp"/>
   </VirtualDirectory>
@@ -322,18 +316,49 @@
     <File Name="../../src/EditLexers/EditStyle.h"/>
     <File Name="../../src/EditLexers/EditStyleX.h"/>
     <File Name="../../src/Helpers.h"/>
-    <File Name="../../src/GlobalSearch.h"/>
-    <File Name="../../src/MenuLayout.h"/>
-    <File Name="../../src/PersonalStorage.h"/>
-    <File Name="../../src/PersonalThemes.h"/>
-    <File Name="../../src/SettingsDialog.h"/>
-    <File Name="../../src/TabBar.h"/>
     <File Name="../../src/Notepad4.h"/>
     <File Name="../../src/resource.h"/>
     <File Name="../../src/SciCall.h"/>
     <File Name="../../src/Styles.h"/>
     <File Name="../../src/Version.h"/>
     <File Name="../../src/VersionRev.h"/>
+  </VirtualDirectory>
+  <VirtualDirectory Name="Personal">
+    <VirtualDirectory Name="Search">
+      <File Name="../../src/Personal/Search/GlobalSearch.cpp"/>
+      <File Name="../../src/Personal/Search/GlobalSearch.h"/>
+    </VirtualDirectory>
+    <VirtualDirectory Name="Settings">
+      <File Name="../../src/Personal/Settings/MenuLayout.cpp"/>
+      <File Name="../../src/Personal/Settings/MenuLayout.h"/>
+      <File Name="../../src/Personal/Settings/SettingsDialog.cpp"/>
+      <File Name="../../src/Personal/Settings/SettingsDialog.h"/>
+    </VirtualDirectory>
+    <VirtualDirectory Name="Storage">
+      <File Name="../../src/Personal/Storage/PersonalStorage.cpp"/>
+      <File Name="../../src/Personal/Storage/PersonalStorage.h"/>
+    </VirtualDirectory>
+    <VirtualDirectory Name="Syntax">
+      <File Name="../../src/Personal/Syntax/SyntaxConfig.cpp"/>
+      <File Name="../../src/Personal/Syntax/SyntaxConfig.h"/>
+    </VirtualDirectory>
+    <VirtualDirectory Name="Tabs">
+      <File Name="../../src/Personal/Tabs/TabEditorHost.cpp"/>
+      <File Name="../../src/Personal/Tabs/TabEditorHost.h"/>
+      <File Name="../../src/Personal/Tabs/TabNoticeBar.cpp"/>
+      <File Name="../../src/Personal/Tabs/TabNoticeBar.h"/>
+      <File Name="../../src/Personal/Tabs/TabOpenRouter.cpp"/>
+      <File Name="../../src/Personal/Tabs/TabOpenRouter.h"/>
+      <File Name="../../src/Personal/Tabs/TabStrip.cpp"/>
+      <File Name="../../src/Personal/Tabs/TabStrip.h"/>
+      <File Name="../../src/Personal/Tabs/TabWorkspace.h"/>
+    </VirtualDirectory>
+    <VirtualDirectory Name="Theme">
+      <File Name="../../src/Personal/Theme/PersonalThemes.cpp"/>
+      <File Name="../../src/Personal/Theme/PersonalThemes.h"/>
+      <File Name="../../src/Personal/Theme/ThemeEditor.cpp"/>
+      <File Name="../../src/Personal/Theme/ThemeEditor.h"/>
+    </VirtualDirectory>
   </VirtualDirectory>
   <VirtualDirectory Name="Resource Files">
     <File Name="../../res/Copy.cur"/>

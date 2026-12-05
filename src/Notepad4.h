@@ -274,6 +274,9 @@ struct EditFileIOStatus {
 	bool bUnicodeError;	// load output
 	bool bBinaryFile;	// load output
 	bool bCancelDataLoss;// save output
+	bool bDeferDataLoss; // save input
+	bool bAllowDataLoss; // save input
+	bool bDeferredDataLoss; // save output
 
 	// inconsistent line endings
 	bool bLineEndingsDefaultNo; // set default button to "No"

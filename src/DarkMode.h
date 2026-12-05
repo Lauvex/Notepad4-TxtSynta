@@ -7,6 +7,7 @@ enum DialogRefData {
 	DialogRefData_MessageBox,
 	DialogRefData_RightBottom,
 	DialogRefData_DefaultPosition,
+	DialogRefData_ThemeOnly,
 	DialogRefData_CustomizeToolbar,
 	DialogRefData_MaxValue,
 };
@@ -17,5 +18,9 @@ int ShowCenteredMessageBox(HWND owner, LPCWSTR text, LPCWSTR title, UINT flags) 
 void DarkMode_Init() noexcept;
 void DarkMode_Cleanup() noexcept;
 void DarkMode_InitDialog(HWND hwnd, DWORD_PTR dwRefData = DialogRefData_CenterParent) noexcept;
+void DarkMode_ApplyDialogTheme(HWND hwnd) noexcept;
+void DarkMode_RefreshDialogs(HWND owner) noexcept;
+HWND Dialog_SetCommandSource(HWND source) noexcept;
+HWND Dialog_CommandParent(HWND owner) noexcept;
 void DarkMode_InitTreeView(HWND hwndTV) noexcept;
 void DarkMode_InitFileListView(HWND hwndLV) noexcept;

@@ -39,7 +39,7 @@
 #include "Styles.h"
 #include "Dlapi.h"
 #include "Dialogs.h"
-#include "MenuLayout.h"
+#include "Personal/Settings/MenuLayout.h"
 #include "resource.h"
 #include "Version.h"
 
@@ -117,7 +117,7 @@ int MsgBox(UINT uType, UINT uIdMsg, ...) noexcept {
 		uType |= MB_RTLREADING;
 	}
 
-	HWND hwnd = GetMsgBoxParent();
+	HWND hwnd = Dialog_CommandParent(GetMsgBoxParent());
 	DialogHook_Start(DialogRefData_MessageBox);
 	const int result = MessageBoxEx(hwnd, szText, szTitle, uType, lang);
 	DialogHook_Stop();

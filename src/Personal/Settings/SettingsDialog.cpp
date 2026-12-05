@@ -16,10 +16,10 @@
 #include "Helpers.h"
 #include "DarkMode.h"
 #include "Notepad4.h"
-#include "MenuLayout.h"
-#include "PersonalStorage.h"
-#include "PersonalThemes.h"
-#include "SettingsDialog.h"
+#include "Personal/Settings/MenuLayout.h"
+#include "Personal/Storage/PersonalStorage.h"
+#include "Personal/Theme/PersonalThemes.h"
+#include "Personal/Settings/SettingsDialog.h"
 #include "resource.h"
 
 extern LANGID uiLanguage;
@@ -35,7 +35,7 @@ static constexpr ToggleDefault toggleDefaults[] = {
 	{IDM_VIEW_WORDWRAP, true}, {IDM_VIEW_WORDWRAPSYMBOLS, false},
 	{IDM_VIEW_TOOLBAR, true}, {IDM_VIEW_STATUSBAR, true},
 	{IDM_PERSONAL_SEARCH, true}, {IDM_PERSONAL_TABS, true},
-	{IDM_PERSONAL_MENU_LAYOUT, false}, {IDM_CLOSE_BACKUP, true},
+	{IDM_PERSONAL_MENU_LAYOUT, MenuLayout_DefaultGrouped}, {IDM_CLOSE_BACKUP, true},
 };
 static const ToggleDefault *ToggleFor(UINT command) noexcept {
 	for (const auto &setting : toggleDefaults) if (setting.command == command) return &setting;
@@ -112,6 +112,19 @@ static bool Settings_IsSwitch(UINT command) noexcept {
 	case IDM_VIEW_NOSAVERECENT:
 	case IDM_VIEW_NOSAVEFINDREPL:
 	case IDM_SET_USE_INLINE_IME:
+	case IDM_VIEW_AUTO_SCALE_TOOLBAR:
+	case IDM_VIEW_CARET_STYLE_BLOCK_OVR:
+	case IDM_VIEW_CARET_STYLE_NOBLINK:
+	case IDM_VIEW_CARET_STYLE_SELECTION:
+	case IDM_VIEW_HIGHLIGHTCURRENTLINE_SUBLINE:
+	case IDM_VIEW_MARKOCCURRENCES_OFF:
+	case IDM_VIEW_MARKOCCURRENCES_CASE:
+	case IDM_VIEW_MARKOCCURRENCES_WORD:
+	case IDM_VIEW_MARKOCCURRENCES_BOOKMARK:
+	case IDM_SET_RTL_LAYOUT_EDIT:
+	case IDM_SET_RTL_LAYOUT_OTHER:
+	case IDM_VIEW_SAVEBEFORERUNNINGTOOLS:
+	case IDM_SET_OPEN_FOLDER_MATEPATH:
 		return true;
 	default:
 		return false;
@@ -132,21 +145,144 @@ static constexpr SettingsChoice settingsChoices[] = {
 	{IDM_LINE_SELECTION_MODE_NONE, IDM_LINE_SELECTION_MODE_OLDVS, L"Line selection", L"行选择方式"},
 	{IDM_VIEW_SHOWCALLTIP_OFF, IDM_VIEW_SHOWCALLTIP_ABGR, L"Call tips", L"调用提示"},
 	{IDM_VIEW_HIGHLIGHTCURRENTLINE_NONE, IDM_VIEW_HIGHLIGHTCURRENTLINE_FRAME, L"Current line highlight", L"当前行高亮"},
-	{IDM_VIEW_SCROLLPASTLASTLINE_ONE, IDM_VIEW_SCROLLPASTLASTLINE_QUARTER, L"Scrolling past the last line", L"末行滚动范围"},
+	{IDM_VIEW_SCROLLPASTLASTLINE_ONE, IDM_VIEW_SCROLLPASTLASTLINE_QUARTER, L"Scroll past end", L"末行滚动范围"},
 	{IDM_SET_RENDER_TECH_GDI, IDM_SET_RENDER_TECH_D3D, L"Rendering technology", L"渲染技术"},
 	{IDM_SET_BIDIRECTIONAL_NONE, IDM_SET_BIDIRECTIONAL_R2L, L"Bidirectional text", L"双向文本"},
 	{IDM_VIEW_SHOWFILENAMEONLY, IDM_VIEW_SHOWEXCERPT, L"Title bar contents", L"标题栏显示内容"},
 	{IDM_VIEW_NOESCFUNC, IDM_VIEW_ESCEXIT, L"Escape key", L"Esc 键行为"},
+	{IDM_LANG_USER_DEFAULT, IDM_LANG_CHINESE_SIMPLIFIED, L"Interface language", L"界面语言"},
 };
 
 static const SettingsChoice *Settings_GetChoice(UINT command) noexcept {
 	if ((command >= themeChoice.first && command <= themeChoice.last)
 		|| (command >= IDM_STYLE_SOLARIZED_LIGHT && command <= IDM_STYLE_GRUVBOX_LIGHT)
-		|| (command >= IDM_THEME_GRAPHITELIGHT && command <= IDM_THEME_SANDSTONEDARK)) return &themeChoice;
+		|| (command >= IDM_THEME_GRAPHITELIGHT && command <= IDM_THEME_SANDSTONEDARK)
+		|| command == IDM_THEME_CUSTOM1 || command == IDM_THEME_CUSTOM2 || command == IDM_THEME_CUSTOM3) return &themeChoice;
 	for (const auto &choice : settingsChoices) {
 		if (command >= choice.first && command <= choice.last) return &choice;
 	}
 	return nullptr;
+}
+
+struct SettingText { LPCWSTR en, cn; };
+struct SettingEntry {
+	UINT command;
+	SettingText detail{};
+	SettingText action{};
+};
+
+// Choose actions by their effect. The menu provides localized labels and the live command state.
+constexpr SettingEntry appearanceSettings[] = {
+	{IDM_VIEW_STYLE_THEME_DEFAULT, {L"Applies to the editor and its dialogs.", L"同时应用到编辑器和弹窗。"}},
+	{IDM_THEME_EDIT_COLORS, {L"Edit up to three custom themes.", L"可编辑最多三个自定义主题。"}, {L"Manage…", L"管理…"}},
+	{IDM_LANG_USER_DEFAULT}, {IDM_PERSONAL_MENU_LAYOUT}, {IDM_VIEW_MENU},
+	{IDM_VIEW_TOOLBAR}, {IDM_VIEW_CUSTOMIZE_TOOLBAR, {}, {L"Customize…", L"自定义…"}}, {IDM_VIEW_AUTO_SCALE_TOOLBAR},
+	{IDM_VIEW_USE_LARGE_TOOLBAR, {L"Each click cycles through 100%, 150% and 200%.", L"每次点击在 100%、150% 和 200% 三档之间循环。"}, {L"Cycle Size", L"切换大小"}},
+	{IDM_VIEW_STATUSBAR},
+};
+constexpr SettingEntry displaySettings[] = {
+	{IDM_VIEW_DEFAULT_CODE_FONT, {}, {L"Choose Font…", L"选择字体…"}}, {IDM_VIEW_DEFAULT_TEXT_FONT, {}, {L"Choose Font…", L"选择字体…"}},
+	{IDM_VIEW_LINENUMBERS}, {IDM_VIEW_MARGIN}, {IDM_VIEW_CHANGE_HISTORY_MARKER}, {IDM_VIEW_SHOW_FOLDING},
+	{IDM_VIEW_WORDWRAP}, {IDM_VIEW_WORDWRAPSETTINGS, {L"Adjust wrapped lines and their indentation.", L"调整折行方式以及折行后的缩进。"}, {L"Configure…", L"设置…"}},
+	{IDM_VIEW_LONGLINEMARKER}, {IDM_VIEW_LONGLINESETTINGS, {L"Set the column and appearance of the long-line guide.", L"调整长行标记的列位置和显示样式。"}, {L"Configure…", L"设置…"}},
+	{IDM_VIEW_SHOWINDENTGUIDES}, {IDM_VIEW_SHOWWHITESPACE}, {IDM_VIEW_SHOWEOLS},
+	{IDM_VIEW_WORDWRAPSYMBOLS, {L"Visible when word wrap is on.", L"仅在启用自动换行时显示。"}},
+	{IDM_VIEW_UNICODE_CONTROL_CHAR}, {IDM_VIEW_SCROLLPASTLASTLINE_ONE}, {IDM_VIEW_HIGHLIGHTCURRENTLINE_NONE},
+	{IDM_VIEW_HIGHLIGHTCURRENTLINE_SUBLINE, {L"Highlight only the wrapped part of the current line.", L"当前行折行时，只高亮光标所在的折行。"}},
+	{IDM_VIEW_MATCHBRACES}, {IDM_VIEW_HIGHLIGHTCURRENT_BLOCK},
+	{IDM_VIEW_MARKOCCURRENCES_OFF}, {IDM_VIEW_MARKOCCURRENCES_CASE}, {IDM_VIEW_MARKOCCURRENCES_WORD}, {IDM_VIEW_MARKOCCURRENCES_BOOKMARK},
+	{IDM_VIEW_SHOWCALLTIP_OFF}, {IDM_VIEW_CARET_STYLE_BLOCK}, {IDM_VIEW_CARET_STYLE_BLOCK_OVR}, {IDM_VIEW_CARET_STYLE_NOBLINK}, {IDM_VIEW_CARET_STYLE_SELECTION},
+};
+constexpr SettingEntry editingSettings[] = {
+	{IDM_VIEW_AUTOCOMPLETION_SETTINGS, {}, {L"Configure…", L"设置…"}},
+	{IDM_VIEW_AUTOCOMPLETION_IGNORECASE}, {IDM_SET_LATEX_INPUT_METHOD},
+	{IDM_SET_MULTIPLE_SELECTION}, {IDM_LINE_SELECTION_MODE_NONE}, {IDM_SET_UNDO_REDO_SELECTION},
+	{IDM_SET_SELECTIONASFINDTEXT}, {IDM_SET_PASTEBUFFERASFINDTEXT}, {IDM_PERSONAL_SEARCH},
+	{IDM_VIEW_TABSASSPACES, {L"Affects tabs typed in the active document.", L"影响在当前文档中输入的制表符。"}},
+	{IDM_VIEW_TABSETTINGS, {L"Adjust tab width and indentation.", L"调整制表符宽度和缩进。"}, {L"Configure…", L"设置…"}},
+};
+constexpr SettingEntry fileSettings[] = {
+	{IDM_ENCODING_SETDEFAULT, {L"Encoding for new files and encoding detection when opening files.", L"设置新文件编码和打开文件时的编码识别方式。"}, {L"Configure…", L"设置…"}},
+	{IDM_LINEENDINGS_SETDEFAULT, {L"Line endings for new files and mixed-ending detection.", L"设置新文件的换行符以及混合换行符提示。"}, {L"Configure…", L"设置…"}},
+	{IDM_VIEW_CHANGENOTIFY, {L"Choose how this file responds to changes on disk.", L"设置当前文件遇到磁盘上的改动时如何处理。"}, {L"Configure…", L"设置…"}},
+	{IDM_SET_FILE_AUTOSAVE, {}, {L"Configure…", L"设置…"}},
+	{IDM_VIEW_NOSAVERECENT}, {IDM_VIEW_NOSAVEFINDREPL}, {IDM_VIEW_SAVEBEFORERUNNINGTOOLS},
+	{IDM_VIEW_SAVESETTINGS}, {IDM_CLOSE_BACKUP},
+	{IDM_PERSONAL_CONFIG_MANAGER, {L"Back up or restore settings locally or through WebDAV.", L"通过本地备份或 WebDAV 恢复配置。"}, {L"Manage…", L"管理…"}},
+};
+constexpr SettingEntry windowSettings[] = {
+	{IDM_PERSONAL_TABS, {L"Open files in tabs in the existing window when possible.", L"打开文件时尽量复用已有窗口，以标签页显示。"}},
+	{IDM_VIEW_REUSEWINDOW}, {IDM_VIEW_SINGLEFILEINSTANCE}, {IDM_VIEW_ALWAYSONTOP}, {IDM_VIEW_MINTOTRAY},
+	{IDM_VIEW_STICKY_WINDOW_POSITION}, {IDM_VIEW_SHOWFILENAMEONLY}, {IDM_VIEW_NOESCFUNC},
+	{IDM_VIEW_FULLSCREEN_ON_START}, {IDM_VIEW_FULLSCREEN_HIDE_TITLE},
+};
+constexpr SettingEntry advancedSettings[] = {
+	{IDM_SET_RENDER_TECH_GDI}, {IDM_VIEW_FONTQUALITY_DEFAULT}, {IDM_SET_RTL_LAYOUT_EDIT},
+	{IDM_SET_RTL_LAYOUT_OTHER}, {IDM_SET_BIDIRECTIONAL_NONE}, {IDM_SET_USE_INLINE_IME},
+	{IDM_SET_OPEN_FOLDER_MATEPATH}, {IDM_SET_SYSTEM_INTEGRATION, {}, {L"Configure…", L"设置…"}},
+};
+
+struct SettingsPage {
+	SettingText name;
+	const SettingEntry *items;
+	size_t count;
+};
+constexpr SettingsPage pages[] = {
+	{{L"Appearance", L"外观"}, appearanceSettings, COUNTOF(appearanceSettings)},
+	{{L"Editor Display", L"编辑区显示"}, displaySettings, COUNTOF(displaySettings)},
+	{{L"Editing", L"编辑"}, editingSettings, COUNTOF(editingSettings)},
+	{{L"Files and Backup", L"文件与备份"}, fileSettings, COUNTOF(fileSettings)},
+	{{L"Windows and Tabs", L"窗口与标签页"}, windowSettings, COUNTOF(windowSettings)},
+	{{L"Advanced", L"高级"}, advancedSettings, COUNTOF(advancedSettings)},
+};
+
+static const SettingEntry *Settings_Entry(UINT command) noexcept {
+	const auto *choice = Settings_GetChoice(command);
+	for (const auto &page : pages) {
+		for (size_t i = 0; i < page.count; ++i) {
+			const auto &entry = page.items[i];
+			if (entry.command == command || (choice && Settings_GetChoice(entry.command) == choice)) return &entry;
+		}
+	}
+	return nullptr;
+}
+
+static HMENU Settings_CreatePages(HWND tree, bool chinese) {
+	const HMENU root = CreateMenu();
+	const HMENU source = MenuLayout_Create(g_hInstance, true);
+	if (!root || !source) {
+		if (root) DestroyMenu(root);
+		if (source) DestroyMenu(source);
+		return nullptr;
+	}
+	for (const auto &page : pages) {
+		const HMENU group = CreatePopupMenu();
+		if (!group) continue;
+		for (size_t i = 0; i < page.count; ++i) {
+			const UINT command = page.items[i].command;
+			const auto *choice = Settings_GetChoice(command);
+			const auto append = [&](UINT id) {
+				WCHAR label[256]{};
+				if (GetMenuStringW(source, id, label, COUNTOF(label), MF_BYCOMMAND)) AppendMenuW(group, MF_STRING, id, label);
+			};
+			if (choice == &themeChoice) {
+				for (UINT id : {IDM_VIEW_STYLE_THEME_DEFAULT, IDM_VIEW_STYLE_THEME_DARK, IDM_STYLE_SOLARIZED_LIGHT,
+					IDM_STYLE_TANGO_WARM_DARK, IDM_STYLE_GRUVBOX_LIGHT, IDM_STYLE_GRUVBOX_DARK}) append(id);
+				for (UINT id = IDM_THEME_GRAPHITELIGHT; id <= IDM_THEME_SANDSTONEDARK; ++id) append(id);
+				for (UINT id = IDM_THEME_CUSTOM1; id <= IDM_THEME_CUSTOM3; ++id) {
+					if (GetMenuState(*settingsMainMenu, id, MF_BYCOMMAND) != UINT(-1)) append(id);
+				}
+			} else if (choice) {
+				for (UINT id = choice->first; id <= choice->last; ++id) append(id);
+			} else append(command);
+		}
+		WCHAR label[96]{};
+		lstrcpynW(label, chinese ? page.name.cn : page.name.en, COUNTOF(label));
+		if (AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(group), label)) Settings_AddCategory(tree, TVI_ROOT, group, label);
+		else DestroyMenu(group);
+	}
+	DestroyMenu(source);
+	return root;
 }
 
 // Commands that can change in place while a native popup is tracking the mouse.
@@ -170,10 +306,13 @@ static void Settings_DrawChoice(const DRAWITEMSTRUCT *item) noexcept {
 	const auto colors = PersonalTheme_DialogColors();
 	const COLORREF background = selected && !field
 		? (dark ? RGB(65, 65, 65) : GetSysColor(COLOR_HIGHLIGHT)) : colors.field;
-	const COLORREF text = selected && !field && !dark ? GetSysColor(COLOR_HIGHLIGHTTEXT) : colors.text;
+	COLORREF text = selected && !field && !dark ? GetSysColor(COLOR_HIGHLIGHTTEXT) : colors.text;
 	SetDCBrushColor(item->hDC, background);
 	FillRect(item->hDC, &item->rcItem, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
 	if (item->itemID == UINT(-1)) return;
+	const auto command = static_cast<UINT>(SendMessageW(item->hwndItem, CB_GETITEMDATA, item->itemID, 0));
+	const UINT state = GetMenuState(*settingsMainMenu, command, MF_BYCOMMAND);
+	if (state == UINT(-1) || (state & (MF_DISABLED | MF_GRAYED))) text = Chrome_MixColor(text, background, 48);
 	WCHAR label[256]{};
 	SendMessageW(item->hwndItem, CB_GETLBTEXT, item->itemID, reinterpret_cast<LPARAM>(label));
 	RECT bounds = item->rcItem;
@@ -190,8 +329,9 @@ static void Settings_ApplyTheme(HWND dialog) {
 	PersonalTheme_ApplyFrame(dialog);
 	const HWND tree = GetDlgItem(dialog, IDC_SETTINGS_TREE);
 	SetWindowTheme(tree, dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
-	TreeView_SetBkColor(tree, dark ? colors.field : CLR_NONE);
-	TreeView_SetTextColor(tree, dark ? colors.text : CLR_NONE);
+	TreeView_SetBkColor(tree, colors.field);
+	TreeView_SetTextColor(tree, colors.text);
+	TreeView_SetLineColor(tree, colors.border);
 	const HWND form = GetDlgItem(dialog, IDC_SETTINGS_FORM);
 	SetWindowTheme(form, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
 	for (HWND control = GetWindow(form, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT)) {
@@ -206,13 +346,48 @@ static void Settings_ApplyTheme(HWND dialog) {
 }
 
 constexpr int SettingsCombo = 1001;
-constexpr int SettingsReset = 1002;
+
+static void Settings_ScrollTo(HWND form, int position) {
+	const int before = GetScrollPos(form, SB_VERT);
+	SCROLLINFO info{sizeof(info), SIF_POS};
+	info.nPos = position;
+	const int after = SetScrollInfo(form, SB_VERT, &info, TRUE);
+	if (before == after) return;
+
+	struct ChildPosition { HWND window; POINT point; };
+	std::vector<ChildPosition> positions;
+	for (HWND child = GetWindow(form, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+		RECT bounds{};
+		GetWindowRect(child, &bounds);
+		MapWindowPoints(nullptr, form, reinterpret_cast<POINT *>(&bounds), 2);
+		positions.push_back({child, {bounds.left, bounds.top + before - after}});
+	}
+	constexpr UINT flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS;
+	HDWP batch = BeginDeferWindowPos(static_cast<int>(positions.size()));
+	for (const auto &child : positions) {
+		if (batch) batch = DeferWindowPos(batch, child.window, nullptr, child.point.x, child.point.y, 0, 0, flags);
+	}
+	if (!batch || !EndDeferWindowPos(batch)) {
+		for (const auto &child : positions) SetWindowPos(child.window, nullptr, child.point.x, child.point.y, 0, 0, flags);
+	}
+	RedrawWindow(form, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+}
+
+static void Settings_EnsureVisible(HWND form, HWND child) {
+	if (GetParent(child) != form) return;
+	RECT area{}, bounds{};
+	GetClientRect(form, &area);
+	GetWindowRect(child, &bounds);
+	MapWindowPoints(nullptr, form, reinterpret_cast<POINT *>(&bounds), 2);
+	const int delta = bounds.top < 0 ? bounds.top : max(0L, bounds.bottom - area.bottom);
+	if (delta) Settings_ScrollTo(form, GetScrollPos(form, SB_VERT) + delta);
+}
 
 static LRESULT CALLBACK Settings_FormProc(HWND form, UINT message, WPARAM wParam, LPARAM lParam,
 	UINT_PTR, DWORD_PTR) {
 	if (message == WM_COMMAND) return SendMessageW(GetParent(form), message, wParam, lParam);
 	if (message == WM_MEASUREITEM && wParam == SettingsCombo) {
-		reinterpret_cast<MEASUREITEMSTRUCT *>(lParam)->itemHeight = MulDiv(19, g_uCurrentDPI, USER_DEFAULT_SCREEN_DPI);
+		reinterpret_cast<MEASUREITEMSTRUCT *>(lParam)->itemHeight = MulDiv(21, GetWindowDPI(form), USER_DEFAULT_SCREEN_DPI);
 		return TRUE;
 	}
 	if (message == WM_DRAWITEM && wParam == SettingsCombo) {
@@ -227,41 +402,39 @@ static LRESULT CALLBACK Settings_FormProc(HWND form, UINT message, WPARAM wParam
 		|| message == WM_CTLCOLORBTN) {
 		if (const LRESULT brush = PersonalTheme_ControlColor(message, reinterpret_cast<HDC>(wParam))) return brush;
 	}
-	if (message == WM_ERASEBKGND) {
-		const HDC dc = reinterpret_cast<HDC>(wParam);
+	if (message == WM_ERASEBKGND) return TRUE;
+	if (message == WM_PAINT || message == WM_PRINTCLIENT) {
+		PAINTSTRUCT paint{};
+		const HDC dc = message == WM_PAINT ? BeginPaint(form, &paint) : reinterpret_cast<HDC>(wParam);
 		RECT area{};
 		GetClientRect(form, &area);
 		HBRUSH brush = reinterpret_cast<HBRUSH>(PersonalTheme_ControlColor(WM_CTLCOLORSTATIC, dc));
 		FillRect(dc, &area, brush ? brush : GetSysColorBrush(COLOR_3DFACE));
-		return TRUE;
+		if (message == WM_PAINT) EndPaint(form, &paint);
+		return 0;
 	}
 	if (message == WM_VSCROLL || message == WM_MOUSEWHEEL) {
 		SCROLLINFO info{sizeof(info), SIF_ALL};
 		GetScrollInfo(form, SB_VERT, &info);
-		const int before = info.nPos;
-		const int step = MulDiv(26, g_uCurrentDPI, USER_DEFAULT_SCREEN_DPI);
-		if (message == WM_MOUSEWHEEL) info.nPos -= step * 3 * GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA;
-		else switch (LOWORD(wParam)) {
+		const int step = MulDiv(23, GetWindowDPI(form), USER_DEFAULT_SCREEN_DPI);
+		if (message == WM_MOUSEWHEEL) {
+			UINT lines = 3;
+			SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+			const int amount = lines == WHEEL_PAGESCROLL ? static_cast<int>(info.nPage) : step * static_cast<int>(lines);
+			const int combined = amount * GET_WHEEL_DELTA_WPARAM(wParam) + static_cast<int>(GetWindowLongPtrW(form, GWLP_USERDATA));
+			info.nPos -= combined / WHEEL_DELTA;
+			SetWindowLongPtrW(form, GWLP_USERDATA, combined % WHEEL_DELTA);
+		} else switch (LOWORD(wParam)) {
 		case SB_LINEUP: info.nPos -= step; break;
 		case SB_LINEDOWN: info.nPos += step; break;
 		case SB_PAGEUP: info.nPos -= info.nPage; break;
 		case SB_PAGEDOWN: info.nPos += info.nPage; break;
 		case SB_THUMBTRACK: info.nPos = info.nTrackPos; break;
+		case SB_THUMBPOSITION: info.nPos = HIWORD(wParam); break;
 		case SB_TOP: info.nPos = info.nMin; break;
 		case SB_BOTTOM: info.nPos = info.nMax; break;
 		}
-		info.fMask = SIF_POS;
-		const int after = SetScrollInfo(form, SB_VERT, &info, TRUE);
-		if (before != after) {
-			for (HWND child = GetWindow(form, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
-				RECT bounds{};
-				GetWindowRect(child, &bounds);
-				MapWindowPoints(nullptr, form, reinterpret_cast<POINT *>(&bounds), 2);
-				SetWindowPos(child, nullptr, bounds.left, bounds.top + before - after, 0, 0,
-					SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-			}
-			InvalidateRect(form, nullptr, TRUE);
-		}
+		Settings_ScrollTo(form, info.nPos);
 		return 0;
 	}
 	return DefSubclassProc(form, message, wParam, lParam);
@@ -287,25 +460,33 @@ static void Settings_Refresh(HWND dialog) {
 		const int id = GetDlgCtrlID(field);
 		if (id == SettingsCombo) {
 			const LRESULT count = SendMessageW(field, CB_GETCOUNT, 0, 0);
+			LRESULT selected = -1;
+			bool enabled = false;
 			for (LRESULT index = 0; index < count; ++index) {
 				const UINT command = static_cast<UINT>(SendMessageW(field, CB_GETITEMDATA, index, 0));
 				const UINT state = GetMenuState(*settingsMainMenu, command, MF_BYCOMMAND);
-				if (state != UINT(-1) && (state & MF_CHECKED)) {
-					SendMessageW(field, CB_SETCURSEL, index, 0);
-					break;
-				}
+				if (state == UINT(-1)) continue;
+				enabled |= !(state & (MF_DISABLED | MF_GRAYED));
+				if (state & MF_CHECKED) selected = index;
 			}
-		} else if (id == SettingsReset || id >= 40000) {
-			const UINT command = id == SettingsReset ? static_cast<UINT>(GetWindowLongPtrW(field, GWLP_USERDATA)) : id;
+			SendMessageW(field, CB_SETCURSEL, selected, 0);
+			EnableWindow(field, enabled);
+		} else if (id >= 40000) {
+			const UINT command = id;
 			const UINT state = GetMenuState(*settingsMainMenu, command, MF_BYCOMMAND);
 			const bool enabled = state != UINT(-1) && !(state & (MF_DISABLED | MF_GRAYED));
 			EnableWindow(field, enabled);
-			if (id != SettingsReset && Settings_IsSwitch(command)) {
+			if (Settings_IsSwitch(command)) {
 				SendMessageW(field, BM_SETCHECK, enabled && (state & MF_CHECKED) ? BST_CHECKED : BST_UNCHECKED, 0);
 			}
 		}
 	}
-	Settings_ApplyTheme(dialog);
+}
+
+static void Settings_Invoke(HWND dialog, UINT command) noexcept {
+	const HWND source = Dialog_SetCommandSource(dialog);
+	SendWMCommand(GetWindow(dialog, GW_OWNER), command);
+	Dialog_SetCommandSource(source);
 }
 
 static void Settings_AddRows(SettingsForm &layout, HMENU menu, LPCWSTR query, LPCWSTR title) {
@@ -319,13 +500,16 @@ static void Settings_AddRows(SettingsForm &layout, HMENU menu, LPCWSTR query, LP
 			continue;
 		}
 		const UINT command = GetMenuItemID(menu, index);
-		if (!command || command == UINT(-1) || command == IDM_ALL_SETTINGS) continue;
+		const auto *entry = Settings_Entry(command);
+		if (!entry) continue;
+		const LPCWSTR detail = layout.chinese ? entry->detail.cn : entry->detail.en;
+		const bool matchesDetail = *query && detail && StrStrIW(detail, query);
 		const int controlWidth = layout.width - layout.padding * 2;
 		if (const SettingsChoice *choice = Settings_GetChoice(command)) {
 			if (std::find(drawn.begin(), drawn.end(), choice) != drawn.end()) continue;
 			drawn.push_back(choice);
 			const LPCWSTR fieldName = layout.chinese ? choice->chinese : choice->english;
-			bool matches = !*query || StrStrIW(fieldName, query) || StrStrIW(title, query);
+			bool matches = !*query || matchesDetail || StrStrIW(fieldName, query) || StrStrIW(title, query);
 			std::vector<std::pair<UINT, std::wstring>> options;
 			for (int i = 0; i < GetMenuItemCount(menu); ++i) {
 				const UINT option = GetMenuItemID(menu, i);
@@ -341,31 +525,43 @@ static void Settings_AddRows(SettingsForm &layout, HMENU menu, LPCWSTR query, LP
 			layout.Add(WC_STATICW, fieldName, SS_CENTERIMAGE, 0, layout.padding, labelWidth, layout.rowHeight);
 			const HWND combo = layout.Add(WC_COMBOBOXW, L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS,
 				SettingsCombo, layout.padding + labelWidth, controlWidth - labelWidth, layout.rowHeight * 9);
+			RECT field{};
+			GetWindowRect(combo, &field);
+			SetWindowPos(combo, nullptr, layout.padding + labelWidth,
+				layout.height + max(0L, (layout.rowHeight - (field.bottom - field.top)) / 2), 0, 0,
+				SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 			for (const auto &[option, name] : options) {
 				const LRESULT item = SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
 				if (item >= 0) SendMessageW(combo, CB_SETITEMDATA, item, option);
 			}
 		} else {
-			if (*query && !StrStrIW(label, query) && !StrStrIW(title, query)) continue;
+			if (*query && !matchesDetail && !StrStrIW(label, query) && !StrStrIW(title, query)) continue;
 			const bool isSwitch = Settings_IsSwitch(command);
-			const bool resettable = ToggleFor(command) != nullptr;
-			const int buttonWidth = controlWidth / 4;
-			const int labelWidth = isSwitch && !resettable ? controlWidth : controlWidth - buttonWidth;
+			const int buttonWidth = controlWidth / 3;
+			const int labelWidth = isSwitch ? controlWidth : controlWidth - buttonWidth;
 			if (isSwitch) {
 				layout.Add(WC_BUTTONW, label, WS_TABSTOP | BS_AUTOCHECKBOX, command,
 					layout.padding, labelWidth, layout.rowHeight);
-				if (resettable) {
-					const HWND reset = layout.Add(WC_BUTTONW, layout.chinese ? L"恢复默认" : L"Reset",
-						WS_TABSTOP | BS_PUSHBUTTON, SettingsReset, layout.padding + labelWidth, buttonWidth, layout.rowHeight);
-					SetWindowLongPtrW(reset, GWLP_USERDATA, command);
-				}
 			} else {
+				const LPCWSTR action = layout.chinese ? entry->action.cn : entry->action.en;
 				layout.Add(WC_STATICW, label, SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, layout.padding, labelWidth, layout.rowHeight);
-				layout.Add(WC_BUTTONW, layout.chinese ? L"打开…" : L"Open…", WS_TABSTOP | BS_PUSHBUTTON,
+				layout.Add(WC_BUTTONW, action ? action : (layout.chinese ? L"打开…" : L"Open…"), WS_TABSTOP | BS_PUSHBUTTON,
 					command, layout.padding + labelWidth, buttonWidth, layout.rowHeight);
 			}
 		}
-		layout.height += layout.rowHeight + layout.padding / 2;
+		layout.height += layout.rowHeight;
+		if (detail) {
+			const int inset = layout.padding * 2;
+			const HDC dc = GetDC(layout.form);
+			RECT bounds{0, 0, controlWidth - inset, 0};
+			const HGDIOBJ old = SelectObject(dc, layout.font);
+			DrawTextW(dc, detail, -1, &bounds, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+			SelectObject(dc, old);
+			ReleaseDC(layout.form, dc);
+			layout.Add(WC_STATICW, detail, SS_NOPREFIX, 0, layout.padding + inset, controlWidth - inset, bounds.bottom);
+			layout.height += bounds.bottom;
+		}
+		layout.height += layout.padding;
 	}
 }
 
@@ -393,15 +589,22 @@ static void Settings_Fill(HWND dialog) {
 		Settings_AddRows(layout, category, query, title);
 	}
 	if (layout.height == layout.padding) {
-		layout.Add(WC_STATICW, layout.chinese ? L"请选择左侧子分类，或搜索设置。" : L"Select a subcategory or search settings.",
+		layout.Add(WC_STATICW, layout.chinese ? L"没有找到匹配的设置。" : L"No matching settings.",
 			SS_CENTERIMAGE, 0, layout.padding, layout.width - layout.padding * 2, layout.rowHeight);
 	}
 	SCROLLINFO scroll{sizeof(scroll), SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL, 0,
 		layout.height, static_cast<UINT>(area.bottom), 0, 0};
 	SetScrollInfo(form, SB_VERT, &scroll, TRUE);
-	EnableWindow(GetDlgItem(dialog, IDC_SETTINGS_RESET_CATEGORY), category && !*query);
+	SetWindowLongPtrW(form, GWLP_USERDATA, 0);
+	bool canReset = false;
+	if (!*query) {
+		const int count = GetMenuItemCount(category);
+		for (int index = 0; index < count && !canReset; ++index) canReset = ToggleFor(GetMenuItemID(category, index)) != nullptr;
+	}
+	EnableWindow(GetDlgItem(dialog, IDC_SETTINGS_RESET_CATEGORY), canReset);
 	SendMessageW(form, WM_SETREDRAW, TRUE, 0);
 	Settings_Refresh(dialog);
+	Settings_ApplyTheme(dialog);
 }
 
 static void Settings_ResetCategory(HWND dialog, HMENU menu) {
@@ -415,7 +618,7 @@ static void Settings_ResetCategory(HWND dialog, HMENU menu) {
 			MsgInitMenu(GetWindow(dialog, GW_OWNER), reinterpret_cast<WPARAM>(*settingsMainMenu), 0);
 			const UINT state = GetMenuState(*settingsMainMenu, command, MF_BYCOMMAND);
 			if (state != UINT(-1) && !(state & (MF_DISABLED | MF_GRAYED)) && setting->checked != ((state & MF_CHECKED) != 0)) {
-				SendWMCommand(GetWindow(dialog, GW_OWNER), command);
+				Settings_Invoke(dialog, command);
 			}
 		}
 	}
@@ -425,10 +628,14 @@ constexpr UINT ResizeSettingsSearchAfterDpiChange = WM_APP + 16;
 
 static void ResizeSettingsSearch(HWND dialog) noexcept {
 	const HWND edit = GetDlgItem(dialog, IDC_SETTINGS_QUERY);
-	RECT rect{};
+	RECT rect{}, label{};
 	GetWindowRect(edit, &rect);
-	SetWindowPos(edit, nullptr, 0, 0, rect.right - rect.left, GetSingleLineEditHeight(edit),
-		SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+	GetWindowRect(GetDlgItem(dialog, IDC_SETTINGS_QUERY_LABEL), &label);
+	MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT *>(&rect), 2);
+	MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT *>(&label), 2);
+	const int height = GetSingleLineEditHeight(edit);
+	SetWindowPos(edit, nullptr, rect.left, label.top + (label.bottom - label.top - height) / 2,
+		rect.right - rect.left, height, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -439,20 +646,8 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 		const HWND form = GetDlgItem(dialog, IDC_SETTINGS_FORM);
 		SetWindowLongPtrW(form, GWL_EXSTYLE, GetWindowLongPtrW(form, GWL_EXSTYLE) | WS_EX_CONTROLPARENT);
 		SetWindowSubclass(form, Settings_FormProc, 0, 0);
-		if (HMENU menu = MenuLayout_Create(g_hInstance, true)) {
+		if (HMENU menu = Settings_CreatePages(tree, cn)) {
 			SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(menu));
-			WCHAR general[] = L"General";
-			WCHAR appearance[] = L"Appearance and Toolbar";
-			WCHAR editing[] = L"Editing and Documents";
-			WCHAR generalChinese[] = L"常规、窗口与备份";
-			WCHAR appearanceChinese[] = L"外观、字体与工具栏";
-			WCHAR editingChinese[] = L"编辑与文档";
-			Settings_AddCategory(tree, TVI_ROOT, GetSubMenu(menu, 5), cn ? generalChinese : general);
-			Settings_AddCategory(tree, TVI_ROOT, GetSubMenu(menu, 3), cn ? appearanceChinese : appearance);
-			Settings_AddCategory(tree, TVI_ROOT, GetSubMenu(menu, 4), cn ? editingChinese : editing);
-			for (HTREEITEM root = TreeView_GetRoot(tree); root; root = TreeView_GetNextSibling(tree, root)) {
-				TreeView_Expand(tree, root, TVE_EXPAND);
-			}
 			TreeView_SelectItem(tree, TreeView_GetRoot(tree));
 		}
 		CenterDlgInParent(dialog);
@@ -464,6 +659,7 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 	}
 	if (message == ResizeSettingsSearchAfterDpiChange) {
 		ResizeSettingsSearch(dialog);
+		Settings_Fill(dialog);
 		return TRUE;
 	}
 	if (message == WM_NCDESTROY) {
@@ -486,7 +682,17 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 			return TRUE;
 		}
 		const auto *event = reinterpret_cast<const NMHDR *>(lParam);
-		if (event->idFrom != IDC_SETTINGS_TREE || event->code != TVN_SELCHANGEDW) return FALSE;
+		if (event->idFrom != IDC_SETTINGS_TREE) return FALSE;
+		if (event->code == NM_CLICK && GetWindowTextLengthW(GetDlgItem(dialog, IDC_SETTINGS_QUERY))) {
+			const DWORD cursor = GetMessagePos();
+			TVHITTESTINFO hit{{GET_X_LPARAM(cursor), GET_Y_LPARAM(cursor)}};
+			ScreenToClient(tree, &hit.pt);
+			if (TreeView_HitTest(tree, &hit) == TreeView_GetSelection(tree) && (hit.flags & TVHT_ONITEM)) {
+				SetDlgItemTextW(dialog, IDC_SETTINGS_QUERY, L"");
+			}
+			return FALSE;
+		}
+		if (event->code != TVN_SELCHANGEDW) return FALSE;
 		if (GetWindowTextLengthW(GetDlgItem(dialog, IDC_SETTINGS_QUERY))) {
 			SetDlgItemTextW(dialog, IDC_SETTINGS_QUERY, L"");
 		} else Settings_Fill(dialog);
@@ -526,20 +732,13 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 		const LRESULT row = SendMessageW(field, CB_GETCURSEL, 0, 0);
 		if (row == CB_ERR) return TRUE;
 		command = static_cast<UINT>(SendMessageW(field, CB_GETITEMDATA, row, 0));
-	} else if (control == SettingsReset) {
-		if (HIWORD(wParam) != BN_CLICKED) return FALSE;
-		command = static_cast<UINT>(GetWindowLongPtrW(field, GWLP_USERDATA));
 	} else if (control < 40000 || HIWORD(wParam) != BN_CLICKED) return FALSE;
 	const UINT state = GetMenuState(*settingsMainMenu, command, MF_BYCOMMAND);
 	if (state == UINT(-1) || (state & (MF_DISABLED | MF_GRAYED))) {
 		Settings_Refresh(dialog);
 		return TRUE;
 	}
-	if (control == SettingsReset) {
-		const auto *setting = ToggleFor(command);
-		if (!setting || setting->checked == ((state & MF_CHECKED) != 0)) return TRUE;
-	}
-	if (control != SettingsCombo || !(state & MF_CHECKED)) SendWMCommand(GetWindow(dialog, GW_OWNER), command);
+	if (control != SettingsCombo || !(state & MF_CHECKED)) Settings_Invoke(dialog, command);
 	if (IsWindow(dialog)) Settings_Refresh(dialog);
 	return TRUE;
 }
@@ -547,7 +746,7 @@ static INT_PTR CALLBACK AllSettingsProc(HWND dialog, UINT message, WPARAM wParam
 void SettingsDialog_Show(HWND owner, const HMENU &mainMenu) {
 	if (!settingsWindow) {
 		settingsMainMenu = &mainMenu;
-		settingsWindow = CreateDialogParamW(g_hInstance, MAKEINTRESOURCEW(IDD_ALL_SETTINGS), owner, AllSettingsProc, 0);
+		settingsWindow = CreateThemedDialogParam(g_hInstance, MAKEINTRESOURCEW(IDD_ALL_SETTINGS), owner, AllSettingsProc, 0);
 	}
 	if (settingsWindow) {
 		ShowWindow(settingsWindow, SW_SHOW);
@@ -556,10 +755,30 @@ void SettingsDialog_Show(HWND owner, const HMENU &mainMenu) {
 }
 
 bool SettingsDialog_HandleMessage(MSG *message) noexcept {
-	return settingsWindow && (message->hwnd == settingsWindow || IsChild(settingsWindow, message->hwnd))
-		&& IsDialogMessageW(settingsWindow, message);
+	if (!settingsWindow || (message->hwnd != settingsWindow && !IsChild(settingsWindow, message->hwnd))) return false;
+	const HWND form = GetDlgItem(settingsWindow, IDC_SETTINGS_FORM);
+	if (message->message == WM_MOUSEWHEEL) {
+		RECT viewport{};
+		GetClientRect(form, &viewport);
+		MapWindowPoints(form, nullptr, reinterpret_cast<POINT *>(&viewport), 2);
+		const POINT cursor{GET_X_LPARAM(message->lParam), GET_Y_LPARAM(message->lParam)};
+		const HWND focus = GetFocus();
+		const bool openCombo = focus && GetDlgCtrlID(focus) == SettingsCombo && SendMessageW(focus, CB_GETDROPPEDSTATE, 0, 0);
+		if (message->hwnd != form && !openCombo && PtInRect(&viewport, cursor)) {
+			SendMessageW(form, WM_MOUSEWHEEL, message->wParam, message->lParam);
+			return true;
+		}
+	}
+	const bool handled = IsDialogMessageW(settingsWindow, message) != FALSE;
+	if (handled && message->message == WM_KEYDOWN && message->wParam == VK_TAB && IsWindow(form)) {
+		Settings_EnsureVisible(form, GetFocus());
+	}
+	return handled;
 }
 
 void SettingsDialog_Refresh() {
-	if (settingsWindow) Settings_Refresh(settingsWindow);
+	if (settingsWindow) {
+		Settings_Refresh(settingsWindow);
+		Settings_ApplyTheme(settingsWindow);
+	}
 }

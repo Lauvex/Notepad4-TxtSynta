@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cassert>
 #include <algorithm>
+#include <array>
 #include <string_view>
 #include <initializer_list>
 
@@ -270,6 +271,57 @@ bool IsSymbol(uint32_t cp) noexcept {
 		InCodePoints(cp, {0x00A9, 0x00AE, 0x00B0, 0x00B1, 0x00D7, 0x00F7});
 }
 
+struct UserRule {
+	char kind{};
+	std::string_view first;
+	std::string_view last;
+};
+
+size_t ReadUserRules(const char *property, std::array<UserRule, SCE_TXT_CUSTOM_COUNT> &rules) noexcept {
+	if (!property) return 0;
+	std::string_view text(property);
+	size_t count = 0;
+	while (!text.empty() && count < rules.size()) {
+		const size_t end = text.find('\n');
+		const auto line = text.substr(0, end);
+		const size_t delimiter = line.find('\t', 2);
+		if (line.size() < 4 || line[1] != '\t' || delimiter == std::string_view::npos || delimiter == 2) break;
+		rules[count++] = {line[0], line.substr(2, delimiter - 2), line.substr(delimiter + 1)};
+		if (end == std::string_view::npos) break;
+		text.remove_prefix(end + 1);
+	}
+	return count;
+}
+
+bool Matches(Accessor &styler, Pos start, Pos end, std::string_view pattern) noexcept {
+	if (pattern.empty() || pattern.size() > end - start) return false;
+	for (const char ch : pattern) {
+		if (styler[start++] != ch) return false;
+	}
+	return true;
+}
+
+bool IsKeywordByte(char ch) noexcept {
+	return IsWord(ch) || static_cast<unsigned char>(ch) >= 0x80;
+}
+
+Pos MatchUserRule(Accessor &styler, Pos pos, Pos first, Pos end, Pos indent, const UserRule &rule, bool &exhausted) noexcept {
+	if ((rule.kind == 'p' && pos != indent) || !Matches(styler, pos, end, rule.first)) return pos;
+	const Pos next = pos + rule.first.size();
+	if (rule.kind == 'p') return end;
+	if (rule.kind == 'k') {
+		const bool adjacent = (pos > first && IsKeywordByte(styler[pos - 1])) || (next < end && IsKeywordByte(styler[next]));
+		return adjacent ? pos : next;
+	}
+	if (rule.kind == 'd') {
+		for (Pos close = next; close < end; ++close) {
+			if (Matches(styler, close, end, rule.last)) return close + rule.last.size();
+		}
+		exhausted = true;
+	}
+	return pos;
+}
+
 // Apply line-based patterns, then inline highlighters in TextMate-like priority.
 void ColouriseTxtSyntax(Sci_PositionU startPos, Sci_Position lengthDoc, int /*initStyle*/,
 	LexerWordList /*keywordLists*/, Accessor &styler) {
@@ -278,6 +330,9 @@ void ColouriseTxtSyntax(Sci_PositionU startPos, Sci_Position lengthDoc, int /*in
 	const Pos targetEnd = std::min(docEnd, startPos + static_cast<Pos>(lengthDoc));
 	Sci_Line line = styler.GetLine(startPos);
 	Pos lineStart = static_cast<Pos>(styler.LineStart(line));
+	const Pos firstLine = lineStart;
+	const Sci_Line firstLineNumber = line;
+	const bool plain = styler.GetPropertyInt("txtsyntax.user.plain") != 0;
 	styler.StartAt(lineStart);
 	styler.StartSegment(lineStart);
 
@@ -286,8 +341,8 @@ void ColouriseTxtSyntax(Sci_PositionU startPos, Sci_Position lengthDoc, int /*in
 		const Pos lineEnd = std::min(next, docEnd);
 		Pos contentEnd = lineEnd;
 		while (contentEnd > lineStart && (styler[contentEnd - 1] == '\r' || styler[contentEnd - 1] == '\n')) --contentEnd;
-		const int fullStyle = LineStyle(styler, lineStart, contentEnd);
-		if (fullStyle != SCE_TXT_DEFAULT) {
+		const int fullStyle = plain ? SCE_TXT_DEFAULT : LineStyle(styler, lineStart, contentEnd);
+		if (plain || fullStyle != SCE_TXT_DEFAULT) {
 			styler.ColorTo(lineEnd, fullStyle);
 		} else {
 			Pos p = lineStart;
@@ -341,6 +396,37 @@ void ColouriseTxtSyntax(Sci_PositionU startPos, Sci_Position lengthDoc, int /*in
 		lineStart = lineEnd;
 	}
 	styler.Flush();
+
+	std::array<UserRule, SCE_TXT_CUSTOM_COUNT> rules{};
+	const size_t count = ReadUserRules(styler.GetProperty("txtsyntax.user.rules"), rules);
+	if (!count) return;
+	const Pos styledEnd = lineStart;
+	lineStart = firstLine;
+	line = firstLineNumber;
+	while (lineStart < styledEnd) {
+		const Pos lineEnd = std::min(static_cast<Pos>(styler.LineStart(++line)), styledEnd);
+		Pos contentEnd = lineEnd;
+		while (contentEnd > lineStart && (styler[contentEnd - 1] == '\r' || styler[contentEnd - 1] == '\n')) --contentEnd;
+		Pos indent = lineStart;
+		while (indent < contentEnd && (styler[indent] == ' ' || styler[indent] == '\t')) ++indent;
+		std::array<bool, SCE_TXT_CUSTOM_COUNT> exhausted{};
+		for (Pos pos = lineStart; pos < contentEnd;) {
+			Pos matched = pos;
+			for (size_t i = 0; i < count; ++i) {
+				if (exhausted[i]) continue;
+				matched = MatchUserRule(styler, pos, lineStart, contentEnd, indent, rules[i], exhausted[i]);
+				if (matched <= pos) continue;
+				styler.StartAt(pos);
+				styler.StartSegment(pos);
+				styler.ColorTo(matched, SCE_TXT_CUSTOM_START + static_cast<int>(i));
+				styler.Flush();
+				break;
+			}
+			pos = matched > pos ? matched : pos + ReadChar(styler, pos, contentEnd).width;
+		}
+		lineStart = lineEnd;
+	}
+	styler.StartAt(styledEnd);
 }
 
 } // namespace

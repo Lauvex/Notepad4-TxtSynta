@@ -518,6 +518,12 @@ BEGIN
 			MENUITEM "Plum · Dark", IDM_THEME_PLUMDARK
 			MENUITEM "Sandstone · Light", IDM_THEME_SANDSTONELIGHT
 			MENUITEM "Sandstone · Dark", IDM_THEME_SANDSTONEDARK
+			MENUITEM SEPARATOR
+			MENUITEM "Custom 1", IDM_THEME_CUSTOM1
+			MENUITEM "Custom 2", IDM_THEME_CUSTOM2
+			MENUITEM "Custom 3", IDM_THEME_CUSTOM3
+			MENUITEM SEPARATOR
+			MENUITEM "Manage Themes...", IDM_THEME_EDIT_COLORS
 		END
 		MENUITEM SEPARATOR
 		POPUP "&Text File"
@@ -1758,17 +1764,40 @@ STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "All Settings"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    LTEXT "Search settings",IDC_STATIC,8,10,66,12
+    CONTROL "Search settings",IDC_SETTINGS_QUERY_LABEL,"Static",SS_CENTERIMAGE,8,7,66,13
     EDITTEXT IDC_SETTINGS_QUERY,76,7,401,13,ES_AUTOHSCROLL | WS_TABSTOP
     CONTROL "",IDC_SETTINGS_TREE,"SysTreeView32",WS_TABSTOP | WS_BORDER | TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS,8,31,140,230
     LTEXT "",IDC_SETTINGS_HEADING,156,31,321,14
     CONTROL "",IDC_SETTINGS_FORM,"Static",WS_VSCROLL | WS_BORDER | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,156,49,321,212
     PUSHBUTTON "Reset All Settings",IDC_RESET_ALL,8,283,104,17
-    PUSHBUTTON "Reset This Category",IDC_SETTINGS_RESET_CATEGORY,119,283,117,17
+    PUSHBUTTON "Reset Page Toggles…",IDC_SETTINGS_RESET_CATEGORY,119,283,117,17
     DEFPUSHBUTTON "Close",IDCANCEL,412,283,65,17
 END
 
-IDD_CONFIG_MANAGER DIALOGEX 0, 0, 394, 311
+IDD_THEME_EDITOR DIALOGEX 0, 0, 490, 283
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Manage Themes"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT "Preset",IDC_STATIC,10,12,40,12
+    COMBOBOX IDC_THEME_PRESET,56,9,148,145,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Name",IDC_THEME_NAME_LABEL,218,12,36,12
+    EDITTEXT IDC_THEME_NAME,257,9,223,15,ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT "Colors",IDC_STATIC,10,35,194,12
+    LISTBOX IDC_THEME_COLORS,10,49,194,167,LBS_NOTIFY | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Hex",IDC_STATIC,10,229,26,12
+    EDITTEXT IDC_THEME_HEX,40,226,70,16,ES_AUTOHSCROLL | WS_TABSTOP
+    PUSHBUTTON "Choose Color...",IDC_THEME_PICK,116,225,88,18
+    LTEXT "Live preview",IDC_STATIC,218,35,255,12
+    CONTROL "",IDC_THEME_SAMPLE,"Static",SS_OWNERDRAW,218,49,262,194
+    PUSHBUTTON "Open INI...",IDC_THEME_OPEN_INI,10,255,77,19
+    PUSHBUTTON "Copy to Custom...",IDC_THEME_COPY,94,255,105,19
+    PUSHBUTTON "Delete",IDC_THEME_DELETE,207,255,57,19
+    DEFPUSHBUTTON "Save",IDOK,344,255,65,19
+    PUSHBUTTON "Cancel",IDCANCEL,415,255,65,19
+END
+
+IDD_CONFIG_MANAGER DIALOGEX 0, 0, 394, 328
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Backup and Restore"
 FONT 9, "Segoe UI", 400, 0, 0x1
@@ -1796,12 +1825,14 @@ BEGIN
     AUTOCHECKBOX "Editor and interface",IDC_CONFIG_RESTORE_EDITOR,9,231,125,15
     CONTROL "Menus, toolbar, fonts and active theme",IDC_STATIC,"Static",SS_CENTERIMAGE,141,231,244,15
     AUTOCHECKBOX "Theme definitions",IDC_CONFIG_RESTORE_THEMES,9,248,125,15
-    CONTROL "Custom colors and syntax styles",IDC_STATIC,"Static",SS_CENTERIMAGE,141,248,244,15
-    AUTOCHECKBOX "matepath settings",IDC_CONFIG_RESTORE_MATEPATH,9,265,125,15
-    CONTROL "Companion file browser preferences",IDC_STATIC,"Static",SS_CENTERIMAGE,141,265,244,15
-    PUSHBUTTON "Export File...",IDC_CONFIG_EXPORT,9,285,94,17
-    PUSHBUTTON "Restore from File...",IDC_CONFIG_IMPORT,109,285,100,17
-    DEFPUSHBUTTON "Close",IDCANCEL,319,285,66,17
+    CONTROL "Theme colors and interface styles",IDC_STATIC,"Static",SS_CENTERIMAGE,141,248,244,15
+    AUTOCHECKBOX "Syntax highlighting",IDC_CONFIG_RESTORE_SYNTAX,9,265,125,15
+    CONTROL "Language styles, text rules and bindings",IDC_STATIC,"Static",SS_CENTERIMAGE,141,265,244,15
+    AUTOCHECKBOX "matepath settings",IDC_CONFIG_RESTORE_MATEPATH,9,282,125,15
+    CONTROL "Companion file browser preferences",IDC_STATIC,"Static",SS_CENTERIMAGE,141,282,244,15
+    PUSHBUTTON "Export File...",IDC_CONFIG_EXPORT,9,302,94,17
+    PUSHBUTTON "Restore from File...",IDC_CONFIG_IMPORT,109,302,100,17
+    DEFPUSHBUTTON "Close",IDCANCEL,319,302,66,17
 END
 
 
@@ -1946,6 +1977,23 @@ BEGIN
     IDS_ASK_ENCODING2       "You are about to change the encoding of an empty file from ANSI to non-ANSI. Note that this will clear the undo history, as it can't be synchronized with the new encoding. Continue?"
     IDS_ERR_ENCODINGNA      "Code page conversion tables for the selected encoding are not available on your system."
     IDS_ERR_UNICODE         "Error converting this Unicode file.\nData will be lost if the file is saved!"
+    IDS_TAB_NOTICE_EOL "Mixed line endings (CRLF %s, LF %s, CR %s)"
+    IDS_TAB_NOTICE_CONVERT "Normalize"
+    IDS_TAB_NOTICE_KEEP "Keep editing"
+    IDS_TAB_NOTICE_DISMISS "Dismiss"
+    IDS_TAB_NOTICE_ENCODING "Unicode decoding failed. Check the encoding before saving."
+    IDS_TAB_NOTICE_CHANGED "This file changed on disk. Reloading will replace the document contents."
+    IDS_TAB_NOTICE_MISSING "This file is missing from disk."
+    IDS_TAB_NOTICE_SAVE_CONFLICT "This file changed on disk. Confirm before replacing it."
+    IDS_TAB_NOTICE_ENCODING_LOSS "Some characters cannot be saved in the selected encoding."
+    IDS_TAB_NOTICE_RELOAD "Reload file"
+    IDS_TAB_NOTICE_RECREATE "Recreate file"
+    IDS_TAB_NOTICE_OVERWRITE "Replace file"
+    IDS_TAB_NOTICE_SAVE_ANYWAY "Save anyway"
+    IDS_TAB_PIN "Pin tab"
+    IDS_TAB_UNPIN "Unpin tab"
+    IDS_TAB_CLOSE "Close tab"
+    IDS_TAB_CLOSE_PINNED "Unpin this tab before closing it"
     IDS_BINARY_FILE_OPENED  "This is most likely not a text file, so it is opened in read only mode\nto prevent accidental editing cause file corruption."
 #if NP2_ENABLE_APP_LOCALIZATION_DLL
     IDS_CHANGE_LANG_RESTART "Changing the UI language requires a restart of Notepad4, restart now?"

@@ -28,6 +28,7 @@
 #include <uxtheme.h>
 // #include <dbghelp.h>
 #include <cstdio>
+#include <cstdarg>
 #include <cinttypes>
 #include <algorithm>
 #include <string>
@@ -37,15 +38,20 @@
 #include "config.h"
 #include "Helpers.h"
 #include "DarkMode.h"
-#include "MenuLayout.h"
-#include "GlobalSearch.h"
-#include "PersonalStorage.h"
+#include "Personal/Settings/MenuLayout.h"
+#include "Personal/Search/GlobalSearch.h"
+#include "Personal/Storage/PersonalStorage.h"
 #include "Notepad4.h"
 #include "Edit.h"
 #include "Styles.h"
-#include "PersonalThemes.h"
-#include "SettingsDialog.h"
-#include "TabBar.h"
+#include "Personal/Theme/PersonalThemes.h"
+#include "Personal/Settings/SettingsDialog.h"
+#include "Personal/Tabs/TabStrip.h"
+#include "Personal/Tabs/TabWorkspace.h"
+#include "Personal/Tabs/TabNoticeBar.h"
+#include "Personal/Syntax/SyntaxConfig.h"
+#include "Personal/Tabs/TabOpenRouter.h"
+#include "Personal/Theme/ThemeEditor.h"
 #include "Dialogs.h"
 #include "resource.h"
 
@@ -246,6 +252,8 @@ WindowPositionRecord positionRecord;
 
 static LPWSTR lpFileList[32];
 static int cFileList = 0;
+static std::vector<std::wstring> startupTabFiles;
+static std::vector<std::wstring> pendingTabFiles;
 static int cchiFileList = 0;
 static LPWSTR lpFileArg = nullptr;
 static LPWSTR lpSchemeArg = nullptr;
@@ -270,7 +278,7 @@ static DWORD dwCurrentDocReversion = 0;
 static DWORD dwLastSavedDocReversion = 0;
 static bool bAutoSaveTimerSet = false;
 #define MaxAutoSaveCount	6	// normal
-#define AllAutoSaveCount	(MaxAutoSaveCount + 2) // suspend, shutdown
+#define AllAutoSaveCount	TabAutosaveCount // includes suspend and shutdown
 static LPWSTR autoSavePathList[AllAutoSaveCount];
 static int autoSaveCount = 0;
 static WCHAR szAutoSaveFolder[MAX_PATH];
@@ -293,54 +301,28 @@ static DWORD dwChangeNotifyTime = 0;
 
 static UINT msgTaskbarCreated = 0;
 
-static struct WatchFileInformation {
-	FILETIME	ftLastWriteTime;
-	DWORD		nFileSizeHigh;
-	DWORD		nFileSizeLow;
-} fdCurFile;
-
-struct DocumentTab {
-	HANDLE document = nullptr;
-	WCHAR path[MAX_PATH + 40]{};
-	WCHAR excerpt[128]{};
-	EditFileVars fileVars{};
-	WatchFileInformation watchedFile{};
-	bool modified = false;
-	bool readOnlyFile = false;
-	bool readOnlyMode = false;
-	bool pinned = false;
-	bool largeFileMode = false;
-	bool autoSaveTimer = false;
-	int encoding = 0;
-	int originalEncoding = 0;
-	int eolMode = 0;
-	int lexerID = NP2LEX_TEXTFILE;
-	int lexerLanguage = 0;
-	DWORD revision = 0;
-	DWORD savedRevision = 0;
-	LPWSTR autoSavePaths[AllAutoSaveCount]{};
-	int autoSaveSize = 0;
-	Sci_Position anchor = 0;
-	Sci_Position caret = 0;
-	Sci_Line topLine = 0;
-	int xOffset = 0;
-};
-
-static std::vector<DocumentTab> documentTabs;
+static WatchFileInformation fdCurFile;
+static TabWorkspace tabWorkspace;
+static auto &documentTabs = tabWorkspace.documents;
+static auto &activeTabIndex = tabWorkspace.active;
+static TabDocumentNotices startupTabNotices;
+static TabNoticeBar tabNoticeBar;
 static HWND hwndTabBar;
+static HWND hwndTabTooltip;
 static HFONT hTabFont;
-static size_t activeTabIndex;
 static bool tabsReady;
 static WCHAR g_wchWorkingDirectory[MAX_PATH] = L"";
 static bool tabLoadInternal;
 static bool tabSwitching;
 static int tabButtonPressedIndex = -1;
 static int tabButtonPressedKind;
+static std::uintptr_t tabButtonPressedId;
 static int tabButtonHoverIndex = -1;
 static int tabButtonHoverKind;
 static int tabPinFlashIndex = -1;
 static int tabPinFlashStep;
 static constexpr UINT_PTR ID_TAB_PIN_FLASH = 0x7F21;
+static constexpr UINT_PTR ID_TAB_FILE_DISPATCH = 0x7F23;
 extern LANGID uiLanguage;
 
 static void Tabs_Initialize() noexcept;
@@ -349,12 +331,36 @@ static void Tabs_SyncActiveDocument() noexcept;
 static bool Tabs_SwitchTo(size_t index) noexcept;
 static bool Tabs_OpenDocument(FileLoadFlag flag, LPCWSTR path);
 static bool Tabs_CloseCurrent();
-static bool Tabs_CanExit();
+static bool Tabs_CloseAt(size_t index);
+static bool Tabs_CanExit(bool keepCurrent = false);
 static void Tabs_Disable() noexcept;
+static void Tabs_ResolveNotice(std::uintptr_t documentId, LPARAM choice);
+static bool FileSaveTo(FileSaveFlag saveFlag, const TabPendingSave *authorized);
 static inline bool IsDocumentModified() noexcept;
 static void Tabs_InvalidateStatus() noexcept;
+static void ActivatePrevWindow(HWND hwnd, LPCWSTR lpszFile) noexcept;
 static LRESULT CALLBACK Tabs_SubclassProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
 	UINT_PTR subclassId, DWORD_PTR refData) noexcept;
+
+static void Tabs_RefreshNotice() noexcept {
+	if (!tabsReady || documentTabs.empty()) return;
+	const auto &tab = tabWorkspace.Current();
+	if (tab.notices.Next() == TabNoticeKind::None && !tabNoticeBar.Visible()) return;
+	tabNoticeBar.Show(hwndMain, tab.id, tab.notices, bReadOnlyMode);
+	RECT client{};
+	GetClientRect(hwndMain, &client);
+	SendMessageW(hwndMain, WM_SIZE, SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
+}
+
+static void Tabs_RecordOpenNotices(const EditFileIOStatus &status) noexcept {
+	auto &notices = tabsReady ? tabWorkspace.Current().notices : startupTabNotices;
+	notices = {};
+	notices.encodingFallback = status.bUnicodeError;
+	notices.mixedLineEndings = !status.bBinaryFile && status.bInconsistent && bWarnLineEndings;
+	notices.suggestedEnding = status.iEOLMode;
+	std::copy_n(status.linesCount, COUNTOF(notices.lineEndings), notices.lineEndings);
+	Tabs_RefreshNotice();
+}
 
 static void Tabs_FlashPin(size_t index) noexcept {
 	if (!hwndTabBar || index >= documentTabs.size()) return;
@@ -367,12 +373,73 @@ static void Tabs_FlashPin(size_t index) noexcept {
 static void Tabs_DrawItem(const DRAWITEMSTRUCT *item) noexcept {
 	if (!item || item->itemID >= documentTabs.size()) return;
 	const int index = static_cast<int>(item->itemID);
-	const bool hidePin = tabPinFlashIndex == index && !(tabPinFlashStep & 1);
+	const bool flashPin = tabPinFlashIndex == index && !(tabPinFlashStep & 1);
 	const int hoveredButton = tabButtonHoverIndex == index ? tabButtonHoverKind : 0;
-	TabBar_DrawItem(hwndTabBar, item, documentTabs[index].pinned, hidePin, hoveredButton);
+	const int pressedButton = tabButtonPressedIndex == index && hoveredButton == tabButtonPressedKind ? tabButtonPressedKind : 0;
+	TabBar_DrawItem(hwndTabBar, item, documentTabs[index].pinned, flashPin, hoveredButton, pressedButton);
+}
+
+static LRESULT CALLBACK Tabs_TooltipProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
+	UINT_PTR id, DWORD_PTR) noexcept {
+	if (message == WM_NCHITTEST) return HTTRANSPARENT;
+	if (message == WM_NCDESTROY) RemoveWindowSubclass(hwnd, Tabs_TooltipProc, id);
+	return DefSubclassProc(hwnd, message, wParam, lParam);
+}
+
+static TOOLINFOW Tabs_ActionTool() noexcept {
+	TOOLINFOW tool{sizeof(tool)};
+	tool.hwnd = hwndMain;
+	tool.uFlags = TTF_TRACK | TTF_ABSOLUTE;
+	tool.uId = 1;
+	tool.hinst = g_hInstance;
+	return tool;
+}
+
+static void Tabs_ActionTip(int index = -1, int action = 0, POINT point = {}) noexcept {
+	if (!hwndTabTooltip) return;
+	auto tool = Tabs_ActionTool();
+	SendMessageW(hwndTabTooltip, TTM_TRACKACTIVATE, FALSE, reinterpret_cast<LPARAM>(&tool));
+	if (!action || static_cast<size_t>(index) >= documentTabs.size() || GetCapture() == hwndTabBar) return;
+	const bool pinned = documentTabs[index].pinned;
+	const UINT caption = action == 1 ? (pinned ? IDS_TAB_UNPIN : IDS_TAB_PIN) : (pinned ? IDS_TAB_CLOSE_PINNED : IDS_TAB_CLOSE);
+	tool.lpszText = MAKEINTRESOURCEW(caption);
+	SendMessageW(hwndTabTooltip, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&tool));
+	ClientToScreen(hwndTabBar, &point);
+	point.y += TabBar_Height() / 2;
+	SendMessageW(hwndTabTooltip, TTM_TRACKPOSITION, 0, MAKELPARAM(point.x, point.y));
+	SendMessageW(hwndTabTooltip, TTM_TRACKACTIVATE, TRUE, reinterpret_cast<LPARAM>(&tool));
 }
 
 static void Tabs_SetLabel(size_t index, LPCWSTR path, bool modified) noexcept;
+
+static void Tabs_ShowOverflow(HWND hwnd, const RECT &button) noexcept {
+	HMENU menu = CreatePopupMenu();
+	if (!menu) return;
+	for (size_t index = 0; index < documentTabs.size(); ++index) {
+		LPCWSTR path = index == activeTabIndex ? szCurFile : documentTabs[index].path;
+		WCHAR untitled[64]{};
+		if (!*path) {
+			GetString(IDS_UNTITLED, untitled, COUNTOF(untitled));
+			path = untitled;
+		}
+		std::wstring label;
+		for (const WCHAR *ch = path; *ch; ++ch) {
+			if (*ch == L'&') label += L'&';
+			label += *ch;
+		}
+		AppendMenuW(menu, MF_STRING | (index == activeTabIndex ? MF_CHECKED : 0), index + 1, label.c_str());
+	}
+	POINT anchor{button.right, button.bottom};
+	ClientToScreen(hwnd, &anchor);
+	const UINT selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN | TPM_RIGHTBUTTON,
+		anchor.x, anchor.y, 0, hwndMain, nullptr);
+	DestroyMenu(menu);
+	if (selected && selected <= documentTabs.size()) {
+		Tabs_SwitchTo(selected - 1);
+		TabBar_EnsureVisible(hwnd, static_cast<int>(selected - 1));
+	}
+}
+
 static LRESULT CALLBACK Tabs_SubclassProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
 	UINT_PTR subclassId, DWORD_PTR refData) noexcept {
 	UNREFERENCED_PARAMETER(subclassId);
@@ -384,21 +451,35 @@ static LRESULT CALLBACK Tabs_SubclassProc(HWND hwnd, UINT message, WPARAM wParam
 	static int dragOffset = 0;
 	static std::vector<int> offsets;
 	static bool animate = false;
+	static int wheelDelta = 0;
+	static bool overflowHover = false;
+	if (message == WM_NCHITTEST) {
+		// The native tab control only claims the area of its own auto-sized items
+		// and reports HTTRANSPARENT beyond them. The strip is fully owner-drawn and
+		// wider than those items, so claim the whole client area here.
+		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		ScreenToClient(hwnd, &point);
+		RECT client{};
+		GetClientRect(hwnd, &client);
+		return PtInRect(&client, point) ? HTCLIENT : HTTRANSPARENT;
+	}
+	if (message >= WM_USER) return DefSubclassProc(hwnd, message, wParam, lParam);
+	const auto layout = TabBar_GetLayout(hwnd);
 	if (message == WM_TIMER && wParam == animationTimer) {
-		if (dragSource < 0 || offsets.size() != documentTabs.size()) {
+		if (dragTarget < 0 || offsets.size() != documentTabs.size()) {
 			KillTimer(hwnd, animationTimer);
 			return 0;
 		}
-		RECT source{};
-		TabCtrl_GetItemRect(hwnd, dragSource, &source);
-		const int width = source.right - source.left;
-		for (int index = 0; index < static_cast<int>(offsets.size()); ++index) {
-			const int desired = index > dragSource && index <= dragTarget ? -width
-				: index < dragSource && index >= dragTarget ? width : 0;
+		bool moving = false;
+		for (int index = layout.first; index < layout.first + layout.visible; ++index) {
+			const int desired = index > dragSource && index <= dragTarget ? -layout.width
+				: index < dragSource && index >= dragTarget ? layout.width : 0;
 			int &offset = offsets[index];
 			const int distance = desired - offset;
-			offset += abs(distance) < 4 ? distance : distance / 4;
+			offset += abs(distance) < 4 ? distance : distance / 3;
+			moving |= offset != desired;
 		}
+		if (!moving) KillTimer(hwnd, animationTimer);
 		InvalidateRect(hwnd, nullptr, FALSE);
 		return 0;
 	}
@@ -411,17 +492,17 @@ static LRESULT CALLBACK Tabs_SubclassProc(HWND hwnd, UINT message, WPARAM wParam
 		dragSource = dragTarget = -1;
 		KillTimer(hwnd, animationTimer);
 		ReleaseCapture();
-		if (PtInRect(&client, point) && to >= 0 && from != to && static_cast<size_t>(from) == activeTabIndex
-			&& static_cast<size_t>(to) < documentTabs.size()) {
-			auto begin = documentTabs.begin();
-			if (from < to) std::rotate(begin + from, begin + from + 1, begin + to + 1);
-			else std::rotate(begin + to, begin + from, begin + from + 1);
-			activeTabIndex = to;
+		if (PtInRect(&client, point) && point.x < layout.overflow.left && to >= 0 && from != to
+			&& static_cast<size_t>(from) < documentTabs.size() && static_cast<size_t>(to) < documentTabs.size()) {
+			tabWorkspace.Reorder(from, to);
 			for (int index = std::min(from, to); index <= std::max(from, to); ++index) {
 				const auto &tab = documentTabs[index];
-				Tabs_SetLabel(index, index == to ? szCurFile : tab.path, index == to ? IsDocumentModified() : tab.modified);
+				const bool selected = static_cast<size_t>(index) == activeTabIndex;
+				Tabs_SetLabel(index, selected ? szCurFile : tab.path, selected ? IsDocumentModified() : tab.modified);
 			}
-			TabCtrl_SetCurSel(hwnd, to);
+			TabCtrl_SetCurSel(hwnd, static_cast<int>(activeTabIndex));
+		} else if (to < 0 && layout.HitTab(point) == from) {
+			Tabs_SwitchTo(static_cast<size_t>(from));
 		}
 		InvalidateRect(hwnd, nullptr, FALSE);
 		return 0;
@@ -430,21 +511,34 @@ static LRESULT CALLBACK Tabs_SubclassProc(HWND hwnd, UINT message, WPARAM wParam
 		const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
 		RECT client{};
 		GetClientRect(hwnd, &client);
-		if (PtInRect(&client, point) && abs(point.x - dragStart.x) >= GetSystemMetrics(SM_CXDRAG)) {
+		if (dragTarget < 0 && abs(point.x - dragStart.x) >= MulDiv(5, g_uCurrentDPI, USER_DEFAULT_SCREEN_DPI)) {
 			dragTarget = dragSource;
-			for (int index = 0; index < TabCtrl_GetItemCount(hwnd); ++index) {
-				RECT rect{};
-				TabCtrl_GetItemRect(hwnd, index, &rect);
+			if (hwndTabTooltip) SendMessageW(hwndTabTooltip, TTM_POP, 0, 0);
+		}
+		if (dragTarget >= 0 && PtInRect(&client, point)) {
+			dragOffset = point.x - dragStart.x;
+			const RECT source = layout.ItemRect(dragSource);
+			const LONG center = source.left + layout.width / 2 + dragOffset;
+			int candidate = dragSource;
+			for (int index = layout.first; index < layout.first + layout.visible; ++index) {
+				const RECT rect = layout.ItemRect(index);
 				const LONG midpoint = rect.left + (rect.right - rect.left) / 2;
-				if ((index > dragSource && point.x >= midpoint) || (index < dragSource && point.x <= midpoint)) {
-					dragTarget = index;
+				if ((index > dragSource && center >= midpoint) || (index < dragSource && center <= midpoint)) {
+					candidate = index;
 					if (index < dragSource) break;
 				}
 			}
-			dragOffset = point.x - dragStart.x;
-		} else {
-			dragTarget = -1;
-			dragOffset = 0;
+			if (candidate != dragTarget) {
+				const int boundaryIndex = candidate >= dragSource && dragTarget >= dragSource
+					? std::max(candidate, dragTarget) : std::min(candidate, dragTarget);
+				const LONG boundary = layout.ItemRect(boundaryIndex).left + layout.width / 2;
+				const int hysteresis = MulDiv(5, g_uCurrentDPI, USER_DEFAULT_SCREEN_DPI);
+				if ((candidate > dragTarget && center >= boundary + hysteresis)
+					|| (candidate < dragTarget && center <= boundary - hysteresis)) {
+					dragTarget = candidate;
+					if (animate) SetTimer(hwnd, animationTimer, 15, nullptr);
+				}
+			}
 		}
 		InvalidateRect(hwnd, nullptr, FALSE);
 		return 0;
@@ -460,27 +554,42 @@ static LRESULT CALLBACK Tabs_SubclassProc(HWND hwnd, UINT message, WPARAM wParam
 		return 0;
 	}
 	if (message == WM_ERASEBKGND) return 1;
+	if ((message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL) && layout.visible < layout.count) {
+		if (dragSource >= 0 || tabButtonPressedKind) return 0;
+		const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+		wheelDelta += message == WM_MOUSEHWHEEL ? delta : -delta;
+		const int steps = wheelDelta / WHEEL_DELTA;
+		wheelDelta %= WHEEL_DELTA;
+		if (steps && TabBar_Scroll(hwnd, steps) && hwndTabTooltip) SendMessageW(hwndTabTooltip, TTM_POP, 0, 0);
+		return 0;
+	}
 	if (message == WM_MOUSEMOVE) {
 		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
 		int index = -1;
-		const int kind = TabBar_HitButton(hwnd, point, index);
-		if (index != tabButtonHoverIndex || kind != tabButtonHoverKind) {
+		const int kind = TabBar_HitButton(layout, point, index);
+		const bool overflow = PtInRect(&layout.overflow, point);
+		if (index != tabButtonHoverIndex || kind != tabButtonHoverKind || overflow != overflowHover) {
+			if (hwndTabTooltip) SendMessageW(hwndTabTooltip, TTM_POP, 0, 0);
 			tabButtonHoverIndex = index;
 			tabButtonHoverKind = kind;
+			overflowHover = overflow;
+			Tabs_ActionTip(index, kind, point);
 			InvalidateRect(hwnd, nullptr, FALSE);
 		}
 		TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
 		TrackMouseEvent(&tracking);
 	} else if (message == WM_MOUSELEAVE) {
+		Tabs_ActionTip();
 		tabButtonHoverIndex = -1;
 		tabButtonHoverKind = 0;
+		overflowHover = false;
 		InvalidateRect(hwnd, nullptr, FALSE);
 	} else if (message == WM_SETCURSOR) {
 		POINT point{};
 		GetCursorPos(&point);
 		ScreenToClient(hwnd, &point);
 		int index = -1;
-		if (TabBar_HitButton(hwnd, point, index)) {
+		if (TabBar_HitButton(layout, point, index) || PtInRect(&layout.overflow, point)) {
 			SetCursor(LoadCursorW(nullptr, IDC_HAND));
 			return TRUE;
 		}
@@ -505,25 +614,51 @@ static LRESULT CALLBACK Tabs_SubclassProc(HWND hwnd, UINT message, WPARAM wParam
 			item.hDC = dc;
 			item.itemID = index;
 			item.itemState = index == TabCtrl_GetCurSel(hwnd) ? ODS_SELECTED : 0;
-			if (TabCtrl_GetItemRect(hwnd, index, &item.rcItem)) {
-				OffsetRect(&item.rcItem, offset, 0);
+			item.rcItem = layout.ItemRect(index);
+			OffsetRect(&item.rcItem, offset, 0);
+			RECT clip{};
+			const RECT viewport{0, 0, layout.overflow.left, layout.height};
+			if (IntersectRect(&clip, &item.rcItem, &viewport) && clip.right - clip.left > 2) {
 				Tabs_DrawItem(&item);
 			}
 		};
+		const int savedDC = SaveDC(dc);
+		IntersectClipRect(dc, 0, 0, layout.overflow.left, layout.height);
 		const bool dragging = dragTarget >= 0 && static_cast<size_t>(dragSource) < documentTabs.size();
-		for (int index = 0; index < TabCtrl_GetItemCount(hwnd); ++index) {
+		for (int index = layout.first; index < layout.first + layout.visible; ++index) {
 			if (!dragging || index != dragSource) {
-				draw(index, dragging && animate && static_cast<size_t>(index) < offsets.size() ? offsets[index] : 0);
+				int offset = 0;
+				if (dragging) {
+					if (animate && static_cast<size_t>(index) < offsets.size()) offset = offsets[index];
+					else if (index > dragSource && index <= dragTarget) offset = -layout.width;
+					else if (index < dragSource && index >= dragTarget) offset = layout.width;
+				}
+				draw(index, offset);
 			}
 		}
 		if (dragging) {
 			draw(dragSource, dragOffset);
-			RECT destination{};
-			if (TabCtrl_GetItemRect(hwnd, dragTarget, &destination) && dragTarget != dragSource) {
+			const RECT destination = layout.ItemRect(dragTarget);
+			if (dragTarget != dragSource) {
 				const LONG x = dragTarget > dragSource ? destination.right - 2 : destination.left;
 				const RECT mark{x, destination.top + 2, x + 2, destination.bottom - 1};
 				FillRect(dc, &mark, GetSysColorBrush(COLOR_HIGHLIGHT));
 			}
+		}
+		if (savedDC) RestoreDC(dc, savedDC);
+		if (layout.visible < layout.count) {
+			RECT button = layout.overflow;
+			const COLORREF foreground = palette.enabled ? palette.text : GetSysColor(COLOR_BTNTEXT);
+			if (overflowHover) {
+				SetDCBrushColor(dc, palette.enabled ? palette.hover : GetSysColor(COLOR_3DLIGHT));
+				FillRect(dc, &button, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+			}
+			WCHAR label[32]{};
+			wsprintf(label, L"%d \x2304", layout.count - layout.visible);
+			button.right -= 2;
+			SetBkMode(dc, TRANSPARENT);
+			SetTextColor(dc, foreground);
+			DrawTextW(dc, label, -1, &button, DT_VCENTER | DT_SINGLELINE | DT_CENTER | DT_END_ELLIPSIS);
 		}
 		if (previousFont) SelectObject(dc, previousFont);
 		if (bitmap) {
@@ -535,15 +670,22 @@ static LRESULT CALLBACK Tabs_SubclassProc(HWND hwnd, UINT message, WPARAM wParam
 		EndPaint(hwnd, &paint);
 		return 0;
 	}
-	if (message == WM_LBUTTONDOWN) {
+	if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) {
 		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-		tabButtonPressedKind = TabBar_HitButton(hwnd, point, tabButtonPressedIndex);
-		if (tabButtonPressedKind) {
+		if (PtInRect(&layout.overflow, point)) {
+			Tabs_ShowOverflow(hwnd, layout.overflow);
+			return 0;
+		}
+		tabButtonPressedKind = TabBar_HitButton(layout, point, tabButtonPressedIndex);
+		if (tabButtonPressedKind && static_cast<size_t>(tabButtonPressedIndex) < documentTabs.size()) {
+			tabButtonPressedId = documentTabs[tabButtonPressedIndex].id;
+			if (hwndTabTooltip) SendMessageW(hwndTabTooltip, TTM_POP, 0, 0);
+			Tabs_ActionTip();
 			SetCapture(hwnd);
+			InvalidateRect(hwnd, nullptr, FALSE);
 			return 0;
 		}
 		if (tabButtonPressedIndex >= 0) {
-			Tabs_SwitchTo(tabButtonPressedIndex);
 			dragSource = tabButtonPressedIndex;
 			dragStart = point;
 			dragTarget = -1;
@@ -552,27 +694,25 @@ static LRESULT CALLBACK Tabs_SubclassProc(HWND hwnd, UINT message, WPARAM wParam
 			SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0);
 			animate = enabled != FALSE;
 			offsets.assign(documentTabs.size(), 0);
-			if (animate) SetTimer(hwnd, animationTimer, 15, nullptr);
 			SetCapture(hwnd);
 			return 0;
 		}
 	} else if (message == WM_LBUTTONUP && tabButtonPressedKind) {
 		POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
 		int index = -1;
-		const int kind = TabBar_HitButton(hwnd, point, index);
+		const int kind = TabBar_HitButton(layout, point, index);
 		const int pressedKind = tabButtonPressedKind;
-		const int pressedIndex = tabButtonPressedIndex;
+		const auto pressedId = tabButtonPressedId;
 		tabButtonPressedKind = 0;
 		tabButtonPressedIndex = -1;
-		ReleaseCapture();
-		if (kind == pressedKind && index == pressedIndex && static_cast<size_t>(index) < documentTabs.size()) {
+		tabButtonPressedId = 0;
+		if (GetCapture() == hwnd) ReleaseCapture();
+		InvalidateRect(hwnd, nullptr, FALSE);
+		if (kind == pressedKind && static_cast<size_t>(index) < documentTabs.size() && documentTabs[index].id == pressedId) {
 			if (kind == 1) {
 				documentTabs[index].pinned = !documentTabs[index].pinned;
-				InvalidateRect(hwndTabBar, nullptr, FALSE);
-			} else {
-				if (documentTabs[index].pinned) Tabs_FlashPin(index);
-				else { Tabs_SwitchTo(static_cast<size_t>(index)); Tabs_CloseCurrent(); }
-			}
+				Tabs_ActionTip(index, kind, point);
+			} else Tabs_CloseAt(static_cast<size_t>(index));
 		}
 		return 0;
 	} else if (message == WM_CANCELMODE || message == WM_CAPTURECHANGED) {
@@ -582,7 +722,10 @@ static LRESULT CALLBACK Tabs_SubclassProc(HWND hwnd, UINT message, WPARAM wParam
 		InvalidateRect(hwnd, nullptr, FALSE);
 		tabButtonPressedKind = 0;
 		tabButtonPressedIndex = -1;
+		tabButtonPressedId = 0;
 	} else if (message == WM_NCDESTROY) {
+		wheelDelta = 0;
+		overflowHover = false;
 		RemoveWindowSubclass(hwnd, Tabs_SubclassProc, 0);
 	}
 	return DefSubclassProc(hwnd, message, wParam, lParam);
@@ -601,16 +744,13 @@ static void Tabs_SetLabel(size_t index, LPCWSTR path, bool modified) noexcept {
 }
 
 static void Tabs_Store(DocumentTab &tab) noexcept {
-	HANDLE doc = SciCall_GetDocPointer();
-	if (tab.document != doc) {
-		if (tab.document) SciCall_ReleaseDocument(tab.document);
-		tab.document = doc;
-		SciCall_AddRefDocument(doc);
-	}
+	tab.editor.RetainCurrentDocument();
 	lstrcpyn(tab.path, szCurFile, COUNTOF(tab.path));
 	lstrcpyn(tab.excerpt, szTitleExcerpt, COUNTOF(tab.excerpt));
 	tab.fileVars = fvCurFile;
 	tab.watchedFile = fdCurFile;
+	tab.watchingMode = iFileWatchingMode;
+	tab.resetFileWatching = bResetFileWatching;
 	tab.modified = IsDocumentModified();
 	tab.readOnlyFile = bReadOnlyFile;
 	tab.readOnlyMode = bReadOnlyMode;
@@ -622,12 +762,10 @@ static void Tabs_Store(DocumentTab &tab) noexcept {
 	tab.eolMode = iCurrentEOLMode;
 	tab.lexerID = pLexCurrent->rid;
 	tab.lexerLanguage = np2LexLangIndex;
+	tab.syntaxScheme = Style_SyntaxCurrentScheme();
 	tab.revision = dwCurrentDocReversion;
 	tab.savedRevision = dwLastSavedDocReversion;
-	tab.anchor = SciCall_GetAnchor();
-	tab.caret = SciCall_GetCurrentPos();
-	tab.topLine = SciCall_GetFirstVisibleLine();
-	tab.xOffset = SciCall_GetXOffset();
+	tab.editor.CaptureView();
 	tab.autoSaveTimer = bAutoSaveTimerSet;
 	if (bAutoSaveTimerSet) {
 		KillTimer(hwndMain, ID_AUTOSAVETIMER);
@@ -643,12 +781,14 @@ static void Tabs_Store(DocumentTab &tab) noexcept {
 }
 
 static void Tabs_Restore(DocumentTab &tab) noexcept {
-	SciCall_SetDocPointer(tab.document);
+	tab.editor.AttachDocument();
 	lstrcpyn(szCurFile, tab.path, COUNTOF(szCurFile));
 	lstrcpyn(szTitleExcerpt, tab.excerpt, COUNTOF(szTitleExcerpt));
 	SetDlgItemText(hwndMain, IDC_FILENAME, szCurFile);
 	fvCurFile = tab.fileVars;
 	fdCurFile = tab.watchedFile;
+	iFileWatchingMode = static_cast<FileWatchingMode>(tab.watchingMode);
+	bResetFileWatching = tab.resetFileWatching;
 	bDocumentModified = tab.modified;
 	bReadOnlyFile = tab.readOnlyFile;
 	bReadOnlyMode = tab.readOnlyMode;
@@ -665,6 +805,7 @@ static void Tabs_Restore(DocumentTab &tab) noexcept {
 	memcpy(autoSavePathList, tab.autoSavePaths, sizeof(autoSavePathList));
 	tab.autoSaveSize = 0;
 	memset(tab.autoSavePaths, 0, sizeof(tab.autoSavePaths));
+	Style_SyntaxRestoreScheme(tab.syntaxScheme);
 	Style_SetLexerFromID(tab.lexerID);
 	bDocumentModified = tab.modified;
 	np2LexLangIndex = tab.lexerLanguage;
@@ -675,14 +816,20 @@ static void Tabs_Restore(DocumentTab &tab) noexcept {
 	SciCall_SetCodePage((iCurrentEncoding == CPI_DEFAULT) ? iDefaultCodePage : SC_CP_UTF8);
 	SciCall_SetEOLMode(iCurrentEOLMode);
 	SciCall_SetReadOnly(bReadOnlyMode);
-	SciCall_SetSel(tab.anchor, tab.caret);
-	SciCall_SetFirstVisibleLine(tab.topLine);
-	SciCall_SetXOffset(tab.xOffset);
+	tab.editor.RestoreView();
 	if (tab.autoSaveTimer) {
 		bAutoSaveTimerSet = true;
 		SetTimer(hwndMain, ID_AUTOSAVETIMER, dwAutoSavePeriod, nullptr);
 	}
 	InstallFileWatching(false);
+	if (iFileWatchingMode != FileWatchingMode_None && !StrIsEmpty(szCurFile)) {
+		const auto disk = TabDiskStamp::Read(szCurFile);
+		if (tab.noticedFile != disk) {
+			tab.noticedFile = disk;
+			tab.notices.missingOnDisk = !disk.exists;
+			tab.notices.changedOnDisk = disk.exists;
+		}
+	}
 	UpdateStatusBarCache(StatusItem_Encoding);
 	UpdateStatusBarCache(StatusItem_EolMode);
 	UpdateStatusBarCache(StatusItem_Lexer);
@@ -700,30 +847,52 @@ static void Tabs_RefreshActiveLabel() noexcept {
 static void Tabs_SyncActiveDocument() noexcept {
 	if (tabsReady && activeTabIndex < documentTabs.size()) {
 		DocumentTab &tab = documentTabs[activeTabIndex];
-		HANDLE doc = SciCall_GetDocPointer();
-		if (tab.document != doc) {
-			if (tab.document) SciCall_ReleaseDocument(tab.document);
-			tab.document = doc;
-			SciCall_AddRefDocument(doc);
-		}
+		tab.editor.RetainCurrentDocument();
 		Tabs_RefreshActiveLabel();
 	}
+}
+
+static void Tabs_UpdateFont() noexcept {
+	if (!hwndTabBar) return;
+	NONCLIENTMETRICSW metrics{sizeof(metrics)};
+	if (!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0)) return;
+	metrics.lfMenuFont.lfHeight = MulDiv(metrics.lfMenuFont.lfHeight, g_uCurrentDPI, g_uSystemDPI);
+	const HFONT font = CreateFontIndirectW(&metrics.lfMenuFont);
+	if (!font) return;
+	SendMessageW(hwndTabBar, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+	tabNoticeBar.SetFont(font);
+	if (hTabFont) DeleteObject(hTabFont);
+	hTabFont = font;
 }
 
 static void Tabs_Initialize() noexcept {
 	if (tabsReady || !hwndMain || !hwndEdit) return;
 	hwndTabBar = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | TCS_FOCUSNEVER
-		| TCS_TOOLTIPS | TCS_FIXEDWIDTH | TCS_OWNERDRAWFIXED,
+		| TCS_FIXEDWIDTH | TCS_OWNERDRAWFIXED,
 		0, 0, 0, 0, hwndMain, reinterpret_cast<HMENU>(IDC_DOCUMENT_TABS), g_hInstance, nullptr);
 	if (!hwndTabBar) return;
-	NONCLIENTMETRICSW metrics{sizeof(metrics)};
-	if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0)) {
-		hTabFont = CreateFontIndirectW(&metrics.lfMenuFont);
-		if (hTabFont) SendMessageW(hwndTabBar, WM_SETFONT, reinterpret_cast<WPARAM>(hTabFont), TRUE);
-	}
+	Tabs_UpdateFont();
 	SetWindowSubclass(hwndTabBar, Tabs_SubclassProc, 0, 0);
+	hwndTabTooltip = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_NOPREFIX,
+		0, 0, 0, 0, hwndMain, nullptr, g_hInstance, nullptr);
+	if (hwndTabTooltip) {
+		SetWindowSubclass(hwndTabTooltip, Tabs_TooltipProc, 0, 0);
+		TOOLINFOW tool{sizeof(tool)};
+		tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+		tool.hwnd = hwndMain;
+		tool.uId = reinterpret_cast<UINT_PTR>(hwndTabBar);
+		tool.lpszText = LPSTR_TEXTCALLBACKW;
+		SendMessageW(hwndTabTooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+		tool = Tabs_ActionTool();
+		tool.lpszText = MAKEINTRESOURCEW(IDS_TAB_PIN);
+		SendMessageW(hwndTabTooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+	}
 	documentTabs.clear();
-	documentTabs.emplace_back();
+	auto &first = tabWorkspace.Add();
+	first.notices = startupTabNotices;
+	first.openedFile = TabDiskStamp::Read(szCurFile);
+	first.noticedFile = first.openedFile;
+	startupTabNotices = {};
 	tabButtonHoverIndex = -1;
 	tabButtonHoverKind = 0;
 	activeTabIndex = 0;
@@ -734,11 +903,13 @@ static void Tabs_Initialize() noexcept {
 	item.pszText = const_cast<LPWSTR>(L"");
 	TabCtrl_InsertItem(hwndTabBar, 0, &item);
 	Tabs_RefreshActiveLabel();
+	Tabs_RefreshNotice();
 	RECT rc;
 	GetClientRect(hwndMain, &rc);
 	SendMessage(hwndMain, WM_SIZE, SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
 	TabBar_UpdateLayout(hwndTabBar);
 	Chrome_ApplyTheme();
+	SetPropW(hwndMain, TabSessionWindowProperty, reinterpret_cast<HANDLE>(1));
 }
 
 static bool Tabs_SwitchTo(size_t index) noexcept {
@@ -747,7 +918,9 @@ static bool Tabs_SwitchTo(size_t index) noexcept {
 	Tabs_Store(documentTabs[activeTabIndex]);
 	activeTabIndex = index;
 	Tabs_Restore(documentTabs[index]);
+	Tabs_RefreshNotice();
 	TabCtrl_SetCurSel(hwndTabBar, static_cast<int>(index));
+	TabBar_UpdateLayout(hwndTabBar);
 	tabSwitching = false;
 	SetFocus(hwndEdit);
 	return true;
@@ -804,6 +977,26 @@ static bool Tabs_OpenDocument(FileLoadFlag flag, LPCWSTR path) {
 	tabSwitching = true;
 	Tabs_Store(documentTabs[previous]);
 	HANDLE blank = SciCall_CreateDocument(0, 0);
+	if (!blank) {
+		Tabs_Restore(documentTabs[previous]);
+		tabSwitching = false;
+		return false;
+	}
+	auto &openedTab = tabWorkspace.Add();
+	openedTab.watchingMode = iFileWatchingMode;
+	openedTab.resetFileWatching = bResetFileWatching;
+	activeTabIndex = documentTabs.size() - 1;
+	TCITEMW item{};
+	item.mask = TCIF_TEXT;
+	item.pszText = const_cast<LPWSTR>(L"");
+	if (TabCtrl_InsertItem(hwndTabBar, static_cast<int>(activeTabIndex), &item) < 0) {
+		SciCall_ReleaseDocument(blank);
+		documentTabs.pop_back();
+		activeTabIndex = previous;
+		Tabs_Restore(documentTabs[previous]);
+		tabSwitching = false;
+		return false;
+	}
 	SciCall_SetDocPointer(blank);
 	SciCall_ReleaseDocument(blank);
 	SetStrEmpty(szCurFile);
@@ -819,43 +1012,50 @@ static bool Tabs_OpenDocument(FileLoadFlag flag, LPCWSTR path) {
 	tabLoadInternal = false;
 	if (opened) {
 		Tabs_SetLabel(previous, documentTabs[previous].path, documentTabs[previous].modified);
-		documentTabs.emplace_back();
-		activeTabIndex = documentTabs.size() - 1;
 		Tabs_SyncActiveDocument();
-		TCITEMW item{};
-		item.mask = TCIF_TEXT;
-		item.pszText = const_cast<LPWSTR>(L"");
-		TabCtrl_InsertItem(hwndTabBar, static_cast<int>(activeTabIndex), &item);
 		Tabs_RefreshActiveLabel();
 		TabCtrl_SetCurSel(hwndTabBar, static_cast<int>(activeTabIndex));
 		TabBar_UpdateLayout(hwndTabBar);
 	} else {
+		TabCtrl_DeleteItem(hwndTabBar, static_cast<int>(activeTabIndex));
+		tabWorkspace.Current().editor.ReleaseDocument();
+		documentTabs.pop_back();
+		activeTabIndex = previous;
 		Tabs_Restore(documentTabs[previous]);
+		Tabs_RefreshNotice();
 	}
 	tabSwitching = false;
 	SetFocus(hwndEdit);
 	return opened;
 }
 
-static bool Tabs_CloseCurrent() {
-	if (!tabsReady) return false;
-	if (documentTabs[activeTabIndex].pinned) {
-		Tabs_FlashPin(activeTabIndex);
+static bool Tabs_CloseAt(size_t closing) {
+	if (!tabsReady || closing >= documentTabs.size()) return false;
+	if (documentTabs[closing].pinned) {
+		Tabs_FlashPin(closing);
 		return false;
 	}
-	if (!FileSave(FileSaveFlag_Ask)) return false;
-	Tabs_SyncActiveDocument();
-	const size_t closing = activeTabIndex;
+	const size_t previous = activeTabIndex;
+	if (closing == previous || documentTabs[closing].modified) {
+		if (closing != previous) Tabs_SwitchTo(closing);
+		if (!FileSave(FileSaveFlag_Ask)) {
+			const auto &notices = tabWorkspace.Current().notices;
+			if (closing != previous && !notices.saveConflict && !notices.encodingLoss) Tabs_SwitchTo(previous);
+			return false;
+		}
+		Tabs_SyncActiveDocument();
+	}
 	const bool last = documentTabs.size() == 1;
-	if (!last) {
-		const size_t next = closing == documentTabs.size() - 1 ? closing - 1 : closing + 1;
+	if (!last && closing == activeTabIndex) {
+		const size_t next = closing != previous ? previous : closing == documentTabs.size() - 1 ? closing - 1 : closing + 1;
 		Tabs_SwitchTo(next);
 	}
 	DocumentTab &tab = documentTabs[closing];
-	if (tab.document) SciCall_ReleaseDocument(tab.document);
-	tab.document = nullptr;
+	tab.editor.ReleaseDocument();
 	for (int i = 0; i < tab.autoSaveSize; ++i) NP2HeapFree(tab.autoSavePaths[i]);
 	if (last) {
+		tab.autoSaveSize = 0;
+		std::fill(std::begin(tab.autoSavePaths), std::end(tab.autoSavePaths), nullptr);
 		tabLoadInternal = true;
 		FileLoad(static_cast<FileLoadFlag>(FileLoadFlag_DontSave | FileLoadFlag_New), L"");
 		tabLoadInternal = false;
@@ -870,13 +1070,19 @@ static bool Tabs_CloseCurrent() {
 	return true;
 }
 
-static bool Tabs_CanExit() {
+static bool Tabs_CloseCurrent() {
+	return Tabs_CloseAt(activeTabIndex);
+}
+
+static bool Tabs_CanExit(bool keepCurrent) {
 	if (!tabsReady) return true;
 	const size_t original = activeTabIndex;
 	for (size_t index = 0; index < documentTabs.size(); ++index) {
+		if (keepCurrent && index == original) continue;
 		if (index != activeTabIndex) Tabs_SwitchTo(index);
 		if (!FileSave(FileSaveFlag_Ask)) {
-			if (original != activeTabIndex) Tabs_SwitchTo(original);
+			const auto &notices = tabWorkspace.Current().notices;
+			if (!notices.saveConflict && !notices.encodingLoss && original != activeTabIndex) Tabs_SwitchTo(original);
 			return false;
 		}
 	}
@@ -895,10 +1101,14 @@ static void Tabs_Disable() noexcept {
 		if (index != activeTabIndex) {
 			for (int i = 0; i < tab.autoSaveSize; ++i) NP2HeapFree(tab.autoSavePaths[i]);
 		}
-		if (tab.document) SciCall_ReleaseDocument(tab.document);
+		tab.editor.ReleaseDocument();
 	}
 	documentTabs.clear();
 	tabsReady = false;
+	tabNoticeBar.Destroy();
+	RemovePropW(hwndMain, TabSessionWindowProperty);
+	if (hwndTabTooltip) DestroyWindow(hwndTabTooltip);
+	hwndTabTooltip = nullptr;
 	DestroyWindow(hwndTabBar);
 	hwndTabBar = nullptr;
 	if (hTabFont) DeleteObject(hTabFont);
@@ -1062,17 +1272,19 @@ static void ShowPersonalGuide(HWND hwnd) noexcept {
 		? L"个人版功能与设置\n\n"
 		  L"• .txt 默认使用 TXT Syntax；官方纯文本语法仍可选择。首次启动使用官方白色主题。\n"
 		  L"• 设置 → 个人功能：开关标签页和全局搜索。设置 → 备份与恢复：管理设置备份及 WebDAV。\n"
-		  L"• 设置 → 按功能分组的菜单：在官方菜单和重新编排的菜单之间切换，默认使用官方菜单。\n"
-		  L"• 官方菜单中的主题位于“语法高亮”；分组菜单中的主题位于“设置”。\n"
+		  L"• 默认按功能分组显示菜单。可在设置中取消“按功能分组的菜单”以切换到官方菜单布局。\n"
+		  L"• “设置 → 全部设置”按用途整理偏好，可按名称或说明搜索。\n"
+		  L"• 在分组菜单中，从“设置 → 主题风格”切换配色，从“文档 → 语法高亮”选择原有的语法和配色配置。\n"
 		  L"• Ctrl+Shift+Q 打开全局搜索；Ctrl+Alt+PageUp / PageDown 切换标签；Ctrl+Shift+F4 关闭标签。状态栏编码可直接点击修改。\n\n"
 		  L"• 恢复设置时可选择本地归档或 WebDAV，并勾选要恢复的配置。\n"
 		  L"数据目录：文档\\Notepad4-TxtSyntax\\（Config、Backups、Exports、Recovery）。下载新版后会自动读取这里已有的设置。\n"
-		  L"以后可从“帮助 → 个人版功能与设置位置”再次打开本说明。"
+		  L"以后可从“帮助 → 个人版功能与设置”再次打开本说明。"
 		: L"Personal Edition Features and Settings\n\n"
 		  L"• TXT Syntax is the default for .txt; the official Plain Text scheme remains available. The initial theme is official light.\n"
 		  L"• Settings > Personal Features: switch tabs and global search. Settings > Backup and Restore manages settings backups and WebDAV.\n"
-		  L"• Settings > Menu Grouped by Function: switch between official and reorganized menus. The official menu is the default.\n"
-		  L"• Themes are under Scheme in the official menu and Settings in the grouped menu.\n"
+		  L"• Menus are grouped by function by default. Clear Menu Grouped by Function in Settings to switch to the official layout.\n"
+		  L"• Settings > All Settings groups preferences by purpose and lets you search their names and descriptions.\n"
+		  L"• In the grouped menu, find themes under Settings and the built-in schemes under Document > Syntax Highlighting.\n"
 		  L"• Ctrl+Shift+Q opens Global Search. Ctrl+Alt+PageUp / PageDown switches tabs. Ctrl+Shift+F4 closes the current tab. Click the encoding in the status bar to change it.\n\n"
 		  L"• Choose a local archive or WebDAV, then select the settings to restore.\n"
 		  L"Data folder: Documents\\Notepad4-TxtSyntax\\ (Config, Backups, Exports, Recovery). New downloads automatically reuse these settings.\n"
@@ -1251,8 +1463,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 	Encoding_InitDefaults();
 
 	// Command Line, Ini File and Flags
-	ParseCommandLine();
 	FindIniFile();
+	bPersonalTabs = IniGetInt(INI_SECTION_NAME_SETTINGS, L"PersonalTabs", 1) != 0;
+	ParseCommandLine();
+	const bool explicitNewWindow = flagNoReuseWindow;
 	LoadFlags();
 
 	// set AppUserModelID
@@ -1288,14 +1502,36 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 		return 0;
 	}
 
-	// Try to run multiple instances
-	if (RelaunchMultiInst()) {
+	const bool tabLaunch = bPersonalTabs && !flagStartAsTrayIcon && !flagNewFromClipboard && !flagPasteBoard
+		&& notepadAction <= NotepadReplacementAction_Default;
+	const bool openTabs = tabLaunch && !startupTabFiles.empty();
+	TabStartupLock startupLock(wchWndClass, tabLaunch && !explicitNewWindow);
+	if (openTabs && !explicitNewWindow) {
+		const HWND receiver = TabSession_FindWindow(wchWndClass);
+		const bool hasFileOptions = flagLexerSpecified || flagJumpTo || flagSetEncoding || flagSetEOLMode
+			|| lpEncodingArg || lpMatchArg || flagQuietCreate || flagReadOnlyMode || *szTitleExcerpt
+			|| flagChangeNotify != TripleBoolean_NotSet;
+		if (receiver && hasFileOptions && IsWindowEnabled(receiver)) {
+			ActivatePrevWindow(receiver, startupTabFiles.front().c_str());
+			if (startupTabFiles.size() > 1) {
+				startupTabFiles.erase(startupTabFiles.begin());
+				TabSession_Send(receiver, startupTabFiles);
+			}
+			return 0;
+		}
+		if (!hasFileOptions && TabSession_Send(receiver, startupTabFiles)) return 0;
+	}
+	if (!openTabs && RelaunchMultiInst()) {
 		return 0;
 	}
 
 	// Try to activate another window
-	if (ActivatePrevInst()) {
+	if (!openTabs && ActivatePrevInst()) {
 		return 0;
+	}
+	if (openTabs) {
+		for (int i = 0; i < cFileList; ++i) NP2HeapFree(lpFileList[i]);
+		cFileList = 0;
 	}
 
 	// Init OLE and Common Controls
@@ -1339,6 +1575,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 	if (bPersonalTabs) {
 		Tabs_Initialize();
 	}
+	if (tabsReady && openTabs) {
+		for (size_t i = 1; i < startupTabFiles.size(); ++i) FileLoad(FileLoadFlag_Default, startupTabFiles[i].c_str());
+	}
+	startupTabFiles.clear();
+	startupLock.Release();
 	if (IniGetInt(INI_SECTION_NAME_FLAGS, L"PersonalGuideVersion", 0) < 1) {
 		ShowPersonalGuide(hwndMain);
 		if (CreateIniFile(szIniFile)) {
@@ -1929,6 +2170,10 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
 		break;
 
 	case WM_TIMER:
+		if (wParam == ID_TAB_FILE_DISPATCH) {
+			PostMessageW(hwnd, TabSessionDispatchMessage, 0, 0);
+			return 0;
+		}
 		if (wParam == ID_AUTOSAVETIMER) {
 			AutoSave_DoWork(FileSaveFlag_Default);
 		}
@@ -1974,8 +2219,25 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
 		MsgDropFiles(hwnd, umsg, wParam);
 		break;
 
+	case TabSessionDispatchMessage: {
+		if (!IsWindowEnabled(hwnd)) {
+			SetTimer(hwnd, ID_TAB_FILE_DISPATCH, 150, nullptr);
+			return 0;
+		}
+		KillTimer(hwnd, ID_TAB_FILE_DISPATCH);
+		std::vector<std::wstring> files;
+		files.swap(pendingTabFiles);
+		for (const auto &file : files) FileLoad(FileLoadFlag_Default, file.c_str());
+		return 0;
+	}
+
 	case WM_COPYDATA: {
 		PCOPYDATASTRUCT pcds = AsPointer<PCOPYDATASTRUCT>(lParam);
+		if (pcds->dwData == TabSessionFilesMessage) {
+			if (!tabsReady || !TabSession_Receive(*pcds, pendingTabFiles)) return FALSE;
+			PostMessageW(hwnd, TabSessionDispatchMessage, 0, 0);
+			return TRUE;
+		}
 
 		// Reset Change Notify
 		//bPendingChangeNotify = false;
@@ -2192,6 +2454,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
 
 	case WM_COMMAND:
 		return MsgCommand(hwnd, wParam, lParam);
+	case TabNoticeActionMessage:
+		Tabs_ResolveNotice(wParam, lParam);
+		return 0;
 
 	case WM_SYSCOMMAND:
 		switch (wParam) {
@@ -2216,6 +2481,15 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
 		return DefWindowProc(hwnd, umsg, wParam, lParam);
 
 	case APPM_CHANGENOTIFY: {
+		if (tabsReady && (iFileWatchingMode != FileWatchingMode_AutoReload
+			|| IsDocumentModified() || !PathIsFile(szCurFile))) {
+			auto &tab = tabWorkspace.Current();
+			tab.noticedFile = TabDiskStamp::Read(szCurFile);
+			tab.notices.missingOnDisk = !tab.noticedFile.exists;
+			tab.notices.changedOnDisk = tab.noticedFile.exists;
+			Tabs_RefreshNotice();
+			break;
+		}
 		if (iFileWatchingMode == FileWatchingMode_ShowMessage || IsDocumentModified()) {
 			SetForegroundWindow(hwnd);
 		}
@@ -2874,6 +3148,7 @@ static void Chrome_DrawMenuBar() noexcept {
 }
 
 static void Chrome_ApplyTheme() noexcept {
+	Chrome_LoadPalette();
 	const ChromePalette palette = Chrome_GetPalette();
 	const bool dark = palette.enabled && StyleTheme_IsDark(np2StyleTheme);
 	GlobalSearch_ApplyTheme();
@@ -2904,7 +3179,9 @@ static void Chrome_ApplyTheme() noexcept {
 		InvalidateRect(hwndReBar, nullptr, TRUE);
 	}
 	if (hwndStatus) InvalidateRect(hwndStatus, nullptr, TRUE);
+	SettingsDialog_Refresh();
 	if (hwndMain) {
+		DarkMode_RefreshDialogs(hwndMain);
 		DrawMenuBar(hwndMain);
 		RedrawWindow(hwndMain, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
 		Chrome_DrawMenuBar();
@@ -2984,6 +3261,7 @@ static void ApplyRestoredSettings(HWND hwnd, bool editor, bool themes) noexcept 
 //
 void MsgDPIChanged(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
 	g_uCurrentDPI = HIWORD(wParam);
+	Tabs_UpdateFont();
 	const RECT* const rc = AsPointer<RECT *>(lParam);
 	const Sci_Line iVisTopLine = SciCall_GetFirstVisibleLine();
 	const Sci_Line iDocTopLine = SciCall_DocLineFromVisible(iVisTopLine);
@@ -3000,6 +3278,11 @@ void MsgDPIChanged(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
 		SetWindowPos(hwndReBar, nullptr, 0, 0, cx, cyReBar, SWP_NOZORDER);
 	}
 
+	if (tabsReady) {
+		RECT client;
+		GetClientRect(hwnd, &client);
+		MsgSize(hwnd, SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
+	}
 	Style_DetectBaseFontSize(hCurrentMonitor);
 	Style_OnDPIChanged(pLexCurrent);
 	SendMessage(hwndEdit, WM_DPICHANGED, wParam, lParam);
@@ -3088,13 +3371,14 @@ void MsgSize(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
 	}
 
 	if (tabsReady && hwndTabBar) {
-		const int height = MulDiv(34, g_uCurrentDPI, USER_DEFAULT_SCREEN_DPI);
+		const int height = TabBar_Height();
 		SetWindowPos(hwndTabBar, nullptr, 0, y, cx, height, SWP_NOZORDER | SWP_NOACTIVATE);
 		TabBar_UpdateLayout(hwndTabBar);
 		y += height;
 		cy -= height;
 	}
-	SetWindowPos(hwndEdit, nullptr, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
+	const int noticeHeight = tabNoticeBar.Layout(x, y, cx, g_uCurrentDPI);
+	SetWindowPos(hwndEdit, nullptr, x, y + noticeHeight, cx, max(0, cy - noticeHeight), SWP_NOZORDER | SWP_NOACTIVATE);
 
 	// resize Statusbar items
 	UpdateStatusbar();
@@ -3482,9 +3766,18 @@ void MsgInitMenu(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
 	CheckCmd(hmenu, IDM_STYLE_TANGO_WARM_DARK, np2StyleTheme == StyleTheme_TangoWarmDark);
 	CheckCmd(hmenu, IDM_STYLE_GRUVBOX_DARK, np2StyleTheme == StyleTheme_GruvboxDark);
 	CheckCmd(hmenu, IDM_STYLE_GRUVBOX_LIGHT, np2StyleTheme == StyleTheme_GruvboxLight);
-	for (int theme = StyleTheme_GraphiteLight; theme <= StyleTheme_Max; ++theme) {
+	for (int theme = StyleTheme_GraphiteLight; theme <= StyleTheme_PresetMax; ++theme) {
 		CheckCmd(hmenu, IDM_THEME_GRAPHITELIGHT + theme - StyleTheme_GraphiteLight, np2StyleTheme == theme);
 	}
+	for (int theme = StyleTheme_Custom1; theme <= StyleTheme_Custom3; ++theme) {
+		const UINT command = IDM_THEME_CUSTOM1 + theme - StyleTheme_Custom1;
+		EnableCmd(hmenu, command, ThemePreset_Exists(theme));
+		CheckCmd(hmenu, command, np2StyleTheme == theme);
+	}
+	EnableCmd(hmenu, IDM_VIEW_SCHEME_CONFIG, StyleTheme_IsCustom(np2StyleTheme));
+	EnableCmd(hmenu, IDM_VIEW_USEDEFAULT_CODESTYLE, StyleTheme_IsCustom(np2StyleTheme));
+	EnableCmd(hmenu, IDM_VIEW_DEFAULT_CODE_FONT, StyleTheme_IsCustom(np2StyleTheme));
+	EnableCmd(hmenu, IDM_VIEW_DEFAULT_TEXT_FONT, StyleTheme_IsCustom(np2StyleTheme));
 
 	CheckCmd(hmenu, IDM_VIEW_WORDWRAP, fvCurFile.fWordWrap);
 	i = IDM_VIEW_FONTQUALITY_DEFAULT + iFontQuality;
@@ -3603,6 +3896,52 @@ static void ConvertLineEndings(int iNewEOLMode) noexcept {
 	UpdateStatusBarCache(StatusItem_EolMode);
 	UpdateWindowTitle();
 	UpdateStatusbar();
+}
+
+static void Tabs_ResolveNotice(std::uintptr_t documentId, LPARAM choice) {
+	if (!tabsReady || documentTabs.empty() || tabWorkspace.Current().id != documentId) return;
+	auto &notices = tabWorkspace.Current().notices;
+	const bool accepted = choice != TabNoticeDismiss;
+	switch (notices.Next()) {
+	case TabNoticeKind::MixedLineEndings:
+		if (accepted && (bReadOnlyMode || choice < SC_EOL_CRLF || choice > SC_EOL_LF)) return;
+		notices.mixedLineEndings = false;
+		if (accepted) ConvertLineEndings(static_cast<int>(choice));
+		break;
+	case TabNoticeKind::EncodingFallback:
+		notices.encodingFallback = false;
+		break;
+	case TabNoticeKind::ChangedOnDisk:
+		notices.changedOnDisk = false;
+		if (accepted) {
+			iWeakSrcEncoding = iCurrentEncoding;
+			FileLoad(static_cast<FileLoadFlag>(FileLoadFlag_DontSave | FileLoadFlag_Reload), szCurFile);
+		}
+		InstallFileWatching(false);
+		break;
+	case TabNoticeKind::MissingOnDisk:
+		notices.missingOnDisk = false;
+		if (accepted) {
+			TabPendingSave recreate{};
+			lstrcpynW(recreate.target, szCurFile, COUNTOF(recreate.target));
+			recreate.diskStamp = {};
+			FileSaveTo(FileSaveFlag_SaveAlways, &recreate);
+		} else InstallFileWatching(false);
+		break;
+	case TabNoticeKind::SaveConflict:
+	case TabNoticeKind::EncodingLoss: {
+		auto &tab = tabWorkspace.Current();
+		const TabPendingSave pending = tab.pendingSave;
+		notices.saveConflict = false;
+		notices.encodingLoss = false;
+		tab.pendingSave = {};
+		if (accepted) FileSaveTo(static_cast<FileSaveFlag>(pending.flags), &pending);
+		break;
+	}
+	default:
+		return;
+	}
+	Tabs_RefreshNotice();
 }
 
 static inline bool IsBraceMatchChar(uint32_t ch) noexcept {
@@ -4770,17 +5109,53 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 
 	case IDT_VIEW_SCHEMECONFIG:
 	case IDM_VIEW_SCHEME_CONFIG:
-		Style_ConfigDlg(hwndEdit);
+		if (StyleTheme_IsCustom(np2StyleTheme)) {
+			Style_ConfigDlg(hwndEdit);
+			break;
+		}
+		SendWMCommand(hwnd, IDM_THEME_EDIT_COLORS);
 		break;
 
 	case IDM_VIEW_USEDEFAULT_CODESTYLE:
-		Style_ToggleUseDefaultCodeStyle();
+		if (StyleTheme_IsCustom(np2StyleTheme)) Style_ToggleUseDefaultCodeStyle();
 		break;
 
 	case IDM_VIEW_STYLE_THEME_DEFAULT:
 	case IDM_VIEW_STYLE_THEME_DARK:
 		ApplyStyleTheme(hwnd, LOWORD(wParam) - IDM_VIEW_STYLE_THEME_DEFAULT);
 		break;
+	case IDM_THEME_CUSTOM1:
+	case IDM_THEME_CUSTOM2:
+	case IDM_THEME_CUSTOM3: {
+		const int theme = StyleTheme_Custom1 + LOWORD(wParam) - IDM_THEME_CUSTOM1;
+		if (ThemePreset_Exists(theme)) ApplyStyleTheme(hwnd, theme);
+		break;
+	}
+	case IDM_THEME_EDIT_COLORS:
+		{
+			Style_SavePendingThemeStyles();
+			const LANGID language = uiLanguage == LANG_USER_DEFAULT ? GetUserDefaultUILanguage() : uiLanguage;
+			const bool chinese = PRIMARYLANGID(language) == LANG_CHINESE && !IsChineseTraditionalSubLang(language);
+			const INT_PTR result = ThemeEditor_Show(hwnd, chinese, ApplyStyleTheme, Chrome_ApplyTheme,
+				[](LPCWSTR path) noexcept {
+					if (*szCurFile && PathEqual(szCurFile, path)) return true;
+					for (const auto &tab : documentTabs) {
+						if (!StrIsEmpty(tab.path) && Tabs_SameFile(tab.path, path)) return true;
+					}
+					return false;
+				});
+			if (result == IDOK) {
+				SaveSettingsNow(true, true);
+			} else if (result == IDC_THEME_OPEN_INI) {
+				if (Style_InitThemeFile()) {
+					FileLoad(FileLoadFlag_Default, Style_GetThemeFilePath());
+				} else {
+					MsgBoxLastError(MB_OK, IDS_CREATEINI_FAIL);
+				}
+			}
+		}
+		break;
+
 	case IDM_THEME_GRAPHITELIGHT:
 	case IDM_THEME_GRAPHITEDARK:
 	case IDM_THEME_MISTBLUELIGHT:
@@ -4802,7 +5177,8 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 
 	case IDM_VIEW_DEFAULT_CODE_FONT:
 	case IDM_VIEW_DEFAULT_TEXT_FONT:
-		Style_SetDefaultFont(hwndEdit, LOWORD(wParam) == IDM_VIEW_DEFAULT_CODE_FONT);
+		if (StyleTheme_IsCustom(np2StyleTheme)) Style_SetDefaultFont(hwndEdit, LOWORD(wParam) == IDM_VIEW_DEFAULT_CODE_FONT);
+		else SendWMCommand(hwnd, IDM_THEME_EDIT_COLORS);
 		break;
 
 	case IDT_VIEW_WORDWRAP:
@@ -5082,14 +5458,24 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 			Chrome_ClearPopupItems();
 			DrawMenuBar(hwnd);
 			Chrome_ApplyTheme();
-			IniSetBoolEx(INI_SECTION_NAME_SETTINGS, L"PersonalMenuLayout", bPersonalMenuLayout, false);
+			IniSetBoolEx(INI_SECTION_NAME_SETTINGS, L"PersonalMenuLayout", bPersonalMenuLayout, MenuLayout_DefaultGrouped);
 		}
 		break;
 	case IDM_PERSONAL_TABS:
 		if (!bPersonalTabs) {
 			bPersonalTabs = true;
 			Tabs_Initialize();
-		} else if (Tabs_CanExit()) {
+		} else {
+			if (!pendingTabFiles.empty()) SendMessageW(hwnd, TabSessionDispatchMessage, 0, 0);
+			if (documentTabs.size() > 1) {
+				const LANGID language = uiLanguage == LANG_USER_DEFAULT ? GetUserDefaultUILanguage() : uiLanguage;
+				const bool chinese = PRIMARYLANGID(language) == LANG_CHINESE && !IsChineseTraditionalSubLang(language);
+				if (ShowCenteredMessageBox(hwnd, chinese
+					? L"关闭多标签页后会保留当前文档，并关闭其他标签页。是否继续？"
+					: L"Turning off tabs keeps the current document and closes the other tabs. Continue?",
+					WC_NOTEPAD4, MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDOK) break;
+			}
+			if (!Tabs_CanExit(true)) break;
 			Tabs_Disable();
 			bPersonalTabs = false;
 		}
@@ -5156,7 +5542,7 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 								tab.title = untitled;
 								tab.title += L" (" + std::to_wstring(index + 1) + L")";
 							}
-							tab.document = index == activeTabIndex ? SciCall_GetDocPointer() : documentTabs[index].document;
+							tab.document = index == activeTabIndex ? SciCall_GetDocPointer() : documentTabs[index].editor.document;
 							openTabs.push_back(std::move(tab));
 						}
 					}
@@ -5181,14 +5567,14 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 				case GlobalSearchAction::TextPosition:
 				case GlobalSearchAction::TabText:
 					if (result.action == GlobalSearchAction::TabText) {
-						if (result.tabIndex >= documentTabs.size() || documentTabs[result.tabIndex].document != result.document) break;
+							if (result.tabIndex >= documentTabs.size() || documentTabs[result.tabIndex].editor.document != result.document) break;
 						Tabs_SwitchTo(result.tabIndex);
 					} else if (SciCall_GetDocPointer() != result.document) break;
 					SciCall_GotoPos(result.position);
 					EditEnsureSelectionVisible();
 					break;
 				case GlobalSearchAction::Tab:
-					if (result.tabIndex < documentTabs.size() && documentTabs[result.tabIndex].document == result.document) {
+						if (result.tabIndex < documentTabs.size() && documentTabs[result.tabIndex].editor.document == result.document) {
 						Tabs_SwitchTo(result.tabIndex);
 					}
 					break;
@@ -5787,11 +6173,18 @@ LRESULT MsgNotify(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 		if (!tabSwitching) Tabs_SwitchTo(static_cast<size_t>(TabCtrl_GetCurSel(hwndTabBar)));
 		return 0;
 	}
-	if (tabsReady && hwndTabBar && pnmh->hwndFrom == TabCtrl_GetToolTips(hwndTabBar)
+	if (tabsReady && hwndTabTooltip && pnmh->hwndFrom == hwndTabTooltip
 		&& pnmh->code == TTN_NEEDTEXTW) {
 		auto *tooltip = AsPointer<NMTTDISPINFOW *>(lParam);
-		const size_t index = static_cast<size_t>(tooltip->hdr.idFrom);
-		if (index < documentTabs.size()) {
+		POINT point{};
+		GetCursorPos(&point);
+		ScreenToClient(hwndTabBar, &point);
+		const auto layout = TabBar_GetLayout(hwndTabBar);
+		int hit = -1;
+		const int button = TabBar_HitButton(layout, point, hit);
+		const size_t index = static_cast<size_t>(hit);
+		tooltip->lpszText = const_cast<LPWSTR>(L"");
+		if (!button && index < documentTabs.size() && GetCapture() != hwndTabBar) {
 			static WCHAR tooltipPath[MAX_PATH];
 			LPCWSTR path = index == activeTabIndex ? szCurFile : documentTabs[index].path;
 			if (StrNotEmpty(path)) lstrcpynW(tooltipPath, path, COUNTOF(tooltipPath));
@@ -6473,7 +6866,7 @@ void LoadSettings() noexcept {
 	}
 
 	bShowMenu = section.GetBool(L"ShowMenu", true);
-	bPersonalMenuLayout = section.GetBool(L"PersonalMenuLayout", false);
+	bPersonalMenuLayout = section.GetBool(L"PersonalMenuLayout", MenuLayout_DefaultGrouped);
 	bPersonalTabs = section.GetBool(L"PersonalTabs", true);
 	bPersonalSearch = section.GetBool(L"PersonalSearch", true);
 	backupSettingsOnExit = section.GetBool(L"BackupSettingsOnExit", true);
@@ -6718,7 +7111,7 @@ void SaveSettings(bool bSaveSettingsNow) noexcept {
 	Toolbar_GetButtons(hwndToolbar, TOOLBAR_COMMAND_BASE, tchToolbarButtons, COUNTOF(tchToolbarButtons));
 	section.SetStringEx(L"ToolbarButtons", tchToolbarButtons, DefaultToolbarButtons);
 	section.SetBoolEx(L"ShowMenu", bShowMenu, true);
-	section.SetBoolEx(L"PersonalMenuLayout", bPersonalMenuLayout, false);
+	section.SetBoolEx(L"PersonalMenuLayout", bPersonalMenuLayout, MenuLayout_DefaultGrouped);
 	section.SetBoolEx(L"PersonalTabs", bPersonalTabs, true);
 	section.SetBoolEx(L"PersonalSearch", bPersonalSearch, true);
 	section.SetBoolEx(L"BackupSettingsOnExit", backupSettingsOnExit, true);
@@ -7349,12 +7742,20 @@ void ParseCommandLine() noexcept {
 
 		// pathname
 		{
+			bool tabBatch = bPersonalTabs && flagMultiFileArg == TripleBoolean_True;
+			if (bPersonalTabs && flagMultiFileArg == TripleBoolean_NotSet && *lp2) {
+				std::wstring whole = lp3;
+				if (whole.front() == L'"' && whole.back() == L'"') whole = whole.substr(1, whole.size() - 2);
+				const auto single = TabSession_ResolvePath(whole.c_str(), g_wchWorkingDirectory);
+				const auto first = TabSession_ResolvePath(lp1, g_wchWorkingDirectory);
+				tabBatch = !PathFileExistsW(single.c_str()) && (*lp3 == L'"' || PathFileExistsW(first.c_str()));
+			}
 			if (lpFileArg) {
 				NP2HeapFree(lpFileArg);
 			}
 
 			lpFileArg = static_cast<LPWSTR>(NP2HeapAlloc(sizeof(WCHAR) * (MAX_PATH + 2))); // changed for ActivatePrevInst() needs
-			if (flagMultiFileArg == TripleBoolean_True) {
+			if (flagMultiFileArg == TripleBoolean_True || tabBatch) {
 				// multiple file arguments with quoted spaces
 				lstrcpyn(lpFileArg, lp1, MAX_PATH);
 			} else {
@@ -7370,6 +7771,16 @@ void ParseCommandLine() noexcept {
 				PathStripToRoot(wchPath);
 				PathAppend(wchPath, lpFileArg);
 				lstrcpy(lpFileArg, wchPath);
+			}
+
+			if (bPersonalTabs && *lpFileArg) {
+				startupTabFiles.push_back(TabSession_ResolvePath(lpFileArg, g_wchWorkingDirectory));
+				if (tabBatch) {
+					LPWSTR file = lp3 + cmdSize;
+					while (ExtractFirstArgument(lp2, file, lp2)) {
+						startupTabFiles.push_back(TabSession_ResolvePath(file, g_wchWorkingDirectory));
+					}
+				}
 			}
 
 			if (flagMultiFileArg == TripleBoolean_True) {
@@ -8016,6 +8427,16 @@ bool FileLoad(FileLoadFlag loadFlag, LPCWSTR lpszFile) {
 	}
 
 	if (loadFlag & FileLoadFlag_New) {
+		Style_SyntaxRestoreScheme({});
+		if (tabsReady) {
+			tabWorkspace.Current().openedFile = {};
+			tabWorkspace.Current().noticedFile = {};
+			tabWorkspace.Current().pendingSave = {};
+		}
+		if (bPersonalTabs) {
+			EditFileIOStatus status{};
+			Tabs_RecordOpenNotices(status);
+		}
 		SetStrEmpty(szCurFile);
 		SetDlgItemText(hwndMain, IDC_FILENAME, szCurFile);
 		if (!keepTitleExcerpt) {
@@ -8035,6 +8456,7 @@ bool FileLoad(FileLoadFlag loadFlag, LPCWSTR lpszFile) {
 		UpdateStatusBarCache(StatusItem_EolMode);
 		UpdateStatusBarCacheLineColumn();
 		UpdateDocumentModificationStatus();
+		UpdateWindowTitle();
 		UpdateStatusbar();
 
 		AutoSave_Stop(TRUE);
@@ -8120,6 +8542,11 @@ bool FileLoad(FileLoadFlag loadFlag, LPCWSTR lpszFile) {
 
 	if (fSuccess) {
 		lstrcpy(szCurFile, pszFile);
+		if (tabsReady) {
+			tabWorkspace.Current().openedFile = TabDiskStamp::Read(szCurFile);
+			tabWorkspace.Current().noticedFile = tabWorkspace.Current().openedFile;
+			tabWorkspace.Current().pendingSave = {};
+		}
 		SetDlgItemText(hwndMain, IDC_FILENAME, szCurFile);
 		if (!keepTitleExcerpt) {
 			SetStrEmpty(szTitleExcerpt);
@@ -8210,6 +8637,13 @@ bool FileLoad(FileLoadFlag loadFlag, LPCWSTR lpszFile) {
 		//DisableDelayedStatusBarRedraw(); // already set in MsgSize()
 		UpdateStatusbar();
 		UpdateWindowTitle();
+		if (bPersonalTabs) {
+			Tabs_RecordOpenNotices(status);
+			if (status.bBinaryFile) {
+				ShowNotificationMessage(SC_NOTIFICATIONPOSITION_BOTTOMRIGHT, IDS_BINARY_FILE_OPENED);
+			}
+			return fSuccess;
+		}
 		if (hDlgWarnLineEnding) {
 			EndDialog(hDlgWarnLineEnding, IDCANCEL);
 			hDlgWarnLineEnding = nullptr;
@@ -8249,6 +8683,10 @@ bool FileLoad(FileLoadFlag loadFlag, LPCWSTR lpszFile) {
 //
 //
 bool FileSave(FileSaveFlag saveFlag) {
+	return FileSaveTo(saveFlag, nullptr);
+}
+
+static bool FileSaveTo(FileSaveFlag saveFlag, const TabPendingSave *authorized) {
 	bool bIsEmptyNewFile = false;
 
 	if (StrIsEmpty(szCurFile)) {
@@ -8299,6 +8737,44 @@ bool FileSave(FileSaveFlag saveFlag) {
 	EditFileIOStatus status{};
 	status.iEncoding = iCurrentEncoding;
 	status.iEOLMode = iCurrentEOLMode;
+	status.bDeferDataLoss = tabsReady && !(saveFlag & (FileSaveFlag_SaveCopy | FileSaveFlag_EndSession));
+	const auto saveDocument = [&](LPWSTR path) {
+		TabDiskStamp disk{};
+		if (status.bDeferDataLoss) {
+			auto &tab = tabWorkspace.Current();
+			disk = TabDiskStamp::Read(path);
+			const bool supplied = authorized && PathEqual(authorized->target, path);
+			const bool conflict = supplied ? authorized->diskStamp != disk
+				: PathEqual(path, szCurFile) && tab.openedFile != disk;
+			auto prepare = [&]() noexcept {
+				tab.pendingSave = {};
+				lstrcpynW(tab.pendingSave.target, path, COUNTOF(tab.pendingSave.target));
+				tab.pendingSave.flags = (saveFlag | FileSaveFlag_SaveAlways) & ~FileSaveFlag_Ask;
+				tab.pendingSave.encoding = iCurrentEncoding;
+				tab.pendingSave.revision = dwCurrentDocReversion;
+				tab.pendingSave.diskStamp = disk;
+			};
+			if (conflict) {
+				prepare();
+				tab.notices.saveConflict = true;
+				tab.notices.encodingLoss = false;
+				status.bCancelDataLoss = true;
+				Tabs_RefreshNotice();
+				return false;
+			}
+			status.bAllowDataLoss = supplied && authorized->allowDataLoss
+				&& authorized->encoding == iCurrentEncoding && authorized->revision == dwCurrentDocReversion;
+			const bool saved = FileIO(false, path, saveFlag, status);
+			if (status.bDeferredDataLoss) {
+				prepare();
+				tab.pendingSave.allowDataLoss = true;
+				tab.notices.encodingLoss = true;
+				Tabs_RefreshNotice();
+			}
+			return saved;
+		}
+		return FileIO(false, path, saveFlag, status);
+	};
 
 	// Read only...
 	if (!(saveFlag & (FileSaveFlag_SaveAs | FileSaveFlag_SaveCopy | FileSaveFlag_Untitled))) {
@@ -8313,7 +8789,8 @@ bool FileSave(FileSaveFlag saveFlag) {
 			}
 		}
 		if (!(saveFlag & FileSaveFlag_SaveAs)) {
-			fSuccess = FileIO(false, szCurFile, saveFlag, status);
+			fSuccess = saveDocument(szCurFile);
+			if (status.bCancelDataLoss) return false;
 			if (!fSuccess) {
 				saveFlag = static_cast<FileSaveFlag>(saveFlag | FileSaveFlag_SaveAs);
 			}
@@ -8330,7 +8807,8 @@ bool FileSave(FileSaveFlag saveFlag) {
 			lstrcpy(tchFile, szCurFile);
 		}
 
-		if (SaveFileDlg(saveFlag, tchFile, COUNTOF(tchFile), tchInitialDir)) {
+		if (authorized ? (lstrcpynW(tchFile, authorized->target, COUNTOF(tchFile)), true)
+			: SaveFileDlg(saveFlag, tchFile, COUNTOF(tchFile), tchInitialDir)) {
 			if (tabsReady && !(saveFlag & FileSaveFlag_SaveCopy)) {
 				bool alreadyOpen = false;
 				for (size_t index = 0; index < documentTabs.size(); ++index) {
@@ -8350,7 +8828,7 @@ bool FileSave(FileSaveFlag saveFlag) {
 					return false;
 				}
 			}
-			fSuccess = FileIO(false, tchFile, saveFlag, status);
+			fSuccess = saveDocument(tchFile);
 			if (fSuccess) {
 				if (!(saveFlag & FileSaveFlag_SaveCopy)) {
 					lstrcpy(szCurFile, tchFile);
@@ -8376,11 +8854,22 @@ bool FileSave(FileSaveFlag saveFlag) {
 			return false;
 		}
 	} else if (!fSuccess) {
-		fSuccess = FileIO(false, szCurFile, saveFlag, status);
+		fSuccess = saveDocument(szCurFile);
 	}
 
 	if (fSuccess) {
 		if (!(saveFlag & FileSaveFlag_SaveCopy)) {
+			if (tabsReady) {
+				auto &tab = tabWorkspace.Current();
+				tab.openedFile = TabDiskStamp::Read(szCurFile);
+				tab.noticedFile = tab.openedFile;
+				tab.notices.changedOnDisk = false;
+				tab.notices.missingOnDisk = false;
+				tab.notices.saveConflict = false;
+				tab.notices.encodingLoss = false;
+				tab.pendingSave = {};
+				Tabs_RefreshNotice();
+			}
 			mruFile.Add(szCurFile);
 			if (flagUseSystemMRU == TripleBoolean_True) {
 				SHAddToRecentDocs(SHARD_PATHW, szCurFile);
@@ -8408,8 +8897,12 @@ bool FileSave(FileSaveFlag saveFlag) {
 				if (np2StyleTheme == StyleTheme_Default) {
 					Style_LoadAll(static_cast<StyleLoadFlag>(StyleLoadFlag_Reload | StyleLoadFlag_Apply));
 				}
-			} else if (np2StyleTheme != StyleTheme_Default && PathEqual(szCurFile, darkStyleThemeFilePath)) {
+			} else if (StyleTheme_IsCustom(np2StyleTheme) && PathEqual(szCurFile, Style_GetThemeFilePath())) {
+				ThemePreset_RefreshSlots();
 				Style_LoadAll(static_cast<StyleLoadFlag>(StyleLoadFlag_Reload | StyleLoadFlag_Apply));
+				Chrome_ApplyTheme();
+			} else if (Syntax_CanApplySavedPath(szCurFile)) {
+				Style_SetLexer(pLexCurrent, false);
 			}
 		}
 

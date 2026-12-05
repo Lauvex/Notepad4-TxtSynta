@@ -1165,9 +1165,10 @@ static LRESULT CALLBACK ResizeDlg_Proc(HWND hwnd, UINT umsg, WPARAM wParam, LPAR
 }
 
 int GetSingleLineEditHeight(HWND edit) noexcept {
-	RECT window{}, client{};
+	RECT window{}, client{}, text{};
 	GetWindowRect(edit, &window);
 	GetClientRect(edit, &client);
+	SendMessageW(edit, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&text));
 	const int height = window.bottom - window.top;
 	const HDC dc = GetDC(edit);
 	if (!dc) return height;
@@ -1177,7 +1178,8 @@ int GetSingleLineEditHeight(HWND edit) noexcept {
 	const BOOL measured = GetTextMetricsW(dc, &metrics);
 	if (previous) SelectObject(dc, previous);
 	ReleaseDC(edit, dc);
-	const int padding = MulDiv(4, GetWindowDPI(edit), USER_DEFAULT_SCREEN_DPI);
+	// Single-line EDIT paints at its own fixed top inset. Match it at the bottom.
+	const int padding = 2 * max(1L, text.top - client.top);
 	return measured ? metrics.tmHeight + padding + height - (client.bottom - client.top) : height;
 }
 
@@ -2735,14 +2737,19 @@ DLGTEMPLATE *LoadThemedDialogTemplate(LPCWSTR lpDialogTemplateID, HINSTANCE hIns
 
 INT_PTR ThemedDialogBoxParam(HINSTANCE hInstance, LPCWSTR lpTemplate, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam) noexcept {
 	DLGTEMPLATE *pDlgTemplate = LoadThemedDialogTemplate(lpTemplate, hInstance);
-	const INT_PTR ret = DialogBoxIndirectParam(hInstance, pDlgTemplate, hWndParent, lpDialogFunc, dwInitParam);
+	const HWND parent = Dialog_CommandParent(hWndParent);
+	DialogHook_Start(parent == hWndParent ? DialogRefData_ThemeOnly : DialogRefData_CenterParent);
+	const INT_PTR ret = DialogBoxIndirectParam(hInstance, pDlgTemplate, parent, lpDialogFunc, dwInitParam);
+	DialogHook_Stop();
 	NP2HeapFree(pDlgTemplate);
 	return ret;
 }
 
 HWND CreateThemedDialogParam(HINSTANCE hInstance, LPCWSTR lpTemplate, HWND hWndParent, DLGPROC lpDialogFunc, LPARAM dwInitParam) noexcept {
 	DLGTEMPLATE *pDlgTemplate = LoadThemedDialogTemplate(lpTemplate, hInstance);
+	DialogHook_Start(DialogRefData_ThemeOnly);
 	HWND hwnd = CreateDialogIndirectParam(hInstance, pDlgTemplate, hWndParent, lpDialogFunc, dwInitParam);
+	DialogHook_Stop();
 	NP2HeapFree(pDlgTemplate);
 	return hwnd;
 }

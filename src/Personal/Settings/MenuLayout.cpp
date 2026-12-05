@@ -1,7 +1,7 @@
 #include <windows.h>
 #include <cwchar>
 #include <iterator>
-#include "MenuLayout.h"
+#include "Personal/Settings/MenuLayout.h"
 #include "resource.h"
 
 namespace {
@@ -333,7 +333,7 @@ HMENU MenuLayout_Create(HINSTANCE resourceInstance, bool custom) noexcept {
 		AppendMenuW(help, MF_STRING, IDM_HELP_PERSONAL_PROJECT_HOME,
 			chinese ? L"个人版项目主页(&P)" : L"&Personal Edition Project Home");
 		AppendMenuW(help, MF_STRING, IDM_PERSONAL_GUIDE,
-			chinese ? L"个人版功能与设置位置" : L"Personal Edition Features and Settings");
+			chinese ? L"个人版功能与设置" : L"Personal Edition Features and Settings");
 		AppendMenuW(help, MF_STRING, IDM_HELP_KEYBOARD_SHORTCUTS,
 			chinese ? L"快捷键汇总(&K)..." : L"&Keyboard Shortcuts...");
 	}

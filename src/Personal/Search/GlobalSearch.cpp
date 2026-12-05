@@ -14,11 +14,11 @@
 #include <cctype>
 #include "SciCall.h"
 #include "Helpers.h"
-#include "GlobalSearch.h"
+#include "Personal/Search/GlobalSearch.h"
 #include "Styles.h"
-#include "PersonalThemes.h"
+#include "Personal/Theme/PersonalThemes.h"
 #include "resource.h"
-#include "MenuLayout.h"
+#include "Personal/Settings/MenuLayout.h"
 
 namespace {
 
@@ -618,7 +618,7 @@ void GlobalSearch_Show(HINSTANCE resources, HWND owner, const HMENU &menu,
 	for (wchar_t ch : first) {
 		if (ch >= 0x2e80) context->chinese = true;
 	}
-	searchWindow = CreateDialogParamW(resources, MAKEINTRESOURCE(IDD_GLOBAL_SEARCH), owner,
+	searchWindow = CreateThemedDialogParam(resources, MAKEINTRESOURCE(IDD_GLOBAL_SEARCH), owner,
 		SearchDialogProc, reinterpret_cast<LPARAM>(context));
 	if (!searchWindow) {
 		delete context;

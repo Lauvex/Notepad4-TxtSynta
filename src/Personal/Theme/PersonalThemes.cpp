@@ -14,21 +14,112 @@
 #include "config.h"
 #include "SciCall.h"
 #include "Helpers.h"
+#include "VectorISA.h"
+#include "GraphicUtils.h"
+#include "Dialogs.h"
+#include "Notepad4.h"
 #include "Styles.h"
-#include "PersonalThemes.h"
+#include "Personal/Theme/PersonalThemes.h"
+#include "resource.h"
 
-ChromePalette Chrome_GetPalette() noexcept {
-	HIGHCONTRASTW contrast{sizeof(contrast)};
-	if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0)
-		&& (contrast.dwFlags & HCF_HIGHCONTRASTON)) return {};
-	if (const PersonalTheme *theme = GetPersonalTheme(np2StyleTheme)) {
-		const auto rgb = [](unsigned color) { return RGB(color >> 16, color >> 8, color); };
-		const bool dark = StyleTheme_IsDark(np2StyleTheme);
-		return {true, rgb(theme->title), rgb(theme->menu), rgb(theme->toolbar), rgb(theme->status),
-			rgb(theme->text), dark ? RGB(96, 102, 112) : RGB(171, 183, 196),
-			dark ? RGB(72, 82, 99) : RGB(218, 228, 240), rgb(theme->tabs)};
+static constexpr LPCWSTR themeInfoSection = L"Theme Preset";
+static constexpr LPCWSTR customThemeFiles[] = {
+	L"Notepad4 Custom 1.ini", L"Notepad4 Custom 2.ini", L"Notepad4 Custom 3.ini",
+};
+static int customThemeBases[COUNTOF(customThemeFiles)] = {-1, -1, -1};
+
+LPCWSTR ThemePreset_GetPath(int theme, bool installed) noexcept {
+	constexpr LPCWSTR firstThemeFiles[] = {
+		L"Notepad4.ini", L"Notepad4 DarkTheme.ini", L"Notepad4 Solarized Light.ini",
+		L"Notepad4 Tango Warm Dark.ini", L"Notepad4 Gruvbox Dark.ini", L"Notepad4 Gruvbox Light.ini",
+	};
+	static WCHAR paths[2][StyleTheme_Max + 1][MAX_PATH]{};
+	if (theme < StyleTheme_Default || theme > StyleTheme_Max) return L"";
+	installed &= !StyleTheme_IsCustom(theme);
+	auto &path = paths[installed][theme];
+	if (!*path) {
+		const PersonalTheme *preset = GetPersonalTheme(theme);
+		LPCWSTR filename = preset ? preset->file : StyleTheme_IsCustom(theme)
+			? customThemeFiles[theme - StyleTheme_Custom1] : firstThemeFiles[theme];
+		WCHAR directory[MAX_PATH]{};
+		lstrcpynW(directory, installed ? szExeRealPath : szIniFile, COUNTOF(directory));
+		if (!PathRemoveFileSpecW(directory) || !PathCombineW(path, directory, filename)) return L"";
+		if (installed) {
+			WCHAR shipped[MAX_PATH]{};
+			if (swprintf_s(shipped, L"%s-default", path) > 0
+				&& (theme == StyleTheme_Default || PathFileExistsW(shipped))) {
+				lstrcpyW(path, shipped);
+			}
+		}
 	}
-	switch (np2StyleTheme) {
+	return path;
+}
+
+void ThemePreset_RefreshSlots() noexcept {
+	for (int theme = StyleTheme_Custom1; theme <= StyleTheme_Custom3; ++theme) {
+		const int base = GetPrivateProfileIntW(themeInfoSection, L"Base", -1, ThemePreset_GetPath(theme, false));
+		customThemeBases[theme - StyleTheme_Custom1] = base >= StyleTheme_Default && base <= StyleTheme_PresetMax ? base : -1;
+	}
+}
+
+bool ThemePreset_Exists(int theme) noexcept {
+	return !StyleTheme_IsCustom(theme) || customThemeBases[theme - StyleTheme_Custom1] >= 0;
+}
+
+int ThemePreset_GetBase(int theme) noexcept {
+	if (!StyleTheme_IsCustom(theme)) return theme;
+	const int base = customThemeBases[theme - StyleTheme_Custom1];
+	return base >= 0 ? base : StyleTheme_Default;
+}
+
+bool StyleTheme_IsDark(int theme) noexcept {
+	theme = ThemePreset_GetBase(theme);
+	return theme == StyleTheme_Dark || theme == StyleTheme_TangoWarmDark || theme == StyleTheme_GruvboxDark
+		|| (theme >= StyleTheme_GraphiteLight && (theme - StyleTheme_GraphiteLight) % 2 != 0);
+}
+
+void ThemePreset_GetName(int theme, bool chinese, LPWSTR name, int capacity) noexcept {
+	WCHAR fallback[32]{};
+	wsprintf(fallback, chinese ? L"自定义 %d" : L"Custom %d", theme - StyleTheme_Custom1 + 1);
+	GetPrivateProfileStringW(themeInfoSection, L"Name", fallback, name, capacity, ThemePreset_GetPath(theme, false));
+}
+
+bool ThemePreset_Create(int slot, int preset) noexcept {
+	if (!StyleTheme_IsCustom(slot) || preset < StyleTheme_Default || preset > StyleTheme_PresetMax) return false;
+	const LPCWSTR path = ThemePreset_GetPath(slot, false);
+	WCHAR directory[MAX_PATH]{}, temporary[MAX_PATH]{};
+	lstrcpynW(directory, path, COUNTOF(directory));
+	if (!PathRemoveFileSpecW(directory) || !GetTempFileNameW(directory, L"N4C", 0, temporary)) return false;
+	WCHAR value[16]{};
+	wsprintf(value, L"%d", preset);
+	const bool prepared = CreateIniFile(temporary) && Style_CopyLegacyTheme(preset, temporary)
+		&& WritePrivateProfileStringW(themeInfoSection, L"Base", value, temporary);
+	if (prepared) {
+		WritePrivateProfileStringW(nullptr, nullptr, nullptr, temporary);
+		if (MoveFileExW(temporary, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+			WritePrivateProfileStringW(nullptr, nullptr, nullptr, path);
+			ThemePreset_RefreshSlots();
+			return true;
+		}
+	}
+	DeleteFileW(temporary);
+	return false;
+}
+
+static ChromePalette Chrome_DefaultPalette() noexcept {
+	const int base = ThemePreset_GetBase(np2StyleTheme);
+	if (const PersonalTheme *theme = GetPersonalTheme(base)) {
+		const bool dark = StyleTheme_IsDark(np2StyleTheme);
+		const auto rgb = [](unsigned color) { return ColorFromRGBHex(color); };
+		const COLORREF text = rgb(theme->text);
+		const COLORREF menu = rgb(theme->menu);
+		const COLORREF accent = rgb(theme->accent);
+		const COLORREF hover = Chrome_MixColor(menu, accent, dark ? 26 : 12);
+		return {true, rgb(theme->title), rgb(theme->menu), rgb(theme->toolbar), rgb(theme->status),
+			text, Chrome_MixColor(menu, text, 34), hover, rgb(theme->tabs),
+			dark ? hover : accent, menu, rgb(theme->editorBack)};
+	}
+	switch (base) {
 	case StyleTheme_Dark: return {true, RGB(36, 36, 40), RGB(36, 36, 40), RGB(36, 36, 40),
 		RGB(36, 36, 40), RGB(252, 252, 252), RGB(91, 91, 97), RGB(74, 74, 82)};
 	case StyleTheme_SolarizedLight: return {true, RGB(233, 223, 199), RGB(241, 232, 211), RGB(245, 237, 217),
@@ -41,6 +132,85 @@ ChromePalette Chrome_GetPalette() noexcept {
 		RGB(239, 224, 183), RGB(39, 32, 24), RGB(181, 165, 135), RGB(221, 203, 165), RGB(238, 221, 173)};
 	default: return {};
 	}
+}
+
+static ChromePalette Chrome_PresetPalette() noexcept {
+	ChromePalette palette = Chrome_DefaultPalette();
+	const int base = ThemePreset_GetBase(np2StyleTheme);
+	if (StyleTheme_IsCustom(np2StyleTheme) && !palette.enabled) {
+		palette = {true, GetSysColor(COLOR_3DFACE), GetSysColor(COLOR_MENU), GetSysColor(COLOR_3DFACE),
+			GetSysColor(COLOR_3DFACE), GetSysColor(COLOR_WINDOWTEXT), GetSysColor(COLOR_3DSHADOW),
+			GetSysColor(COLOR_3DLIGHT), GetSysColor(COLOR_3DFACE)};
+	}
+	if (palette.enabled && (StyleTheme_IsCustom(np2StyleTheme) || base >= StyleTheme_SolarizedLight)
+		&& !GetPersonalTheme(base)) {
+		const bool dark = StyleTheme_IsDark(np2StyleTheme);
+		palette.popupSelection = dark ? palette.hover
+			: base == StyleTheme_GruvboxLight ? RGB(99, 73, 43) : RGB(62, 86, 91);
+		if (palette.tabs == CLR_INVALID) palette.tabs = palette.menu;
+		palette.dialog = palette.menu;
+		palette.dialogField = Chrome_MixColor(palette.menu, dark ? RGB(0, 0, 0) : RGB(255, 255, 255), 55);
+	}
+	return palette;
+}
+
+constexpr LPCWSTR InterfaceColorsSection = L"Interface Colors";
+static int chromePaletteTheme = -1;
+static ChromePalette chromePalette;
+static const ChromePalette *chromePreviewPalette;
+
+ChromePalette Chrome_GetEditablePalette() noexcept {
+	return chromePaletteTheme == np2StyleTheme ? chromePalette : Chrome_PresetPalette();
+}
+
+void Chrome_PreviewPalette(const ChromePalette *palette) noexcept {
+	chromePreviewPalette = palette;
+}
+
+ChromePalette Chrome_GetPalette() noexcept {
+	HIGHCONTRASTW contrast{sizeof(contrast)};
+	if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0)
+		&& (contrast.dwFlags & HCF_HIGHCONTRASTON)) return {};
+	if (chromePreviewPalette) return *chromePreviewPalette;
+	return Chrome_GetEditablePalette();
+}
+
+void Chrome_LoadPalette() noexcept {
+	chromePalette = Chrome_PresetPalette();
+	chromePaletteTheme = np2StyleTheme;
+	if (!StyleTheme_IsCustom(np2StyleTheme)) return;
+	const LPCWSTR path = Style_GetThemeFilePath();
+	for (const auto &entry : chromeColorSettings) {
+		WCHAR value[9]{};
+		if (GetPrivateProfileStringW(InterfaceColorsSection, entry.key, L"", value, COUNTOF(value), path) == 7
+			&& value[0] == L'#' && std::all_of(value + 1, value + 7, [](wchar_t ch) { return iswxdigit(ch) != 0; })) {
+			chromePalette.*(entry.color) = ColorFromRGBHex(wcstoul(value + 1, nullptr, 16));
+		}
+	}
+}
+
+bool Chrome_InitPaletteFile(LPCWSTR path) noexcept {
+	const ChromePalette defaults = Chrome_PresetPalette();
+	for (const auto &entry : chromeColorSettings) {
+		WCHAR value[9]{};
+		if (!GetPrivateProfileStringW(InterfaceColorsSection, entry.key, L"", value, COUNTOF(value), path)) {
+			wsprintf(value, L"#%06X", ColorToRGBHex(defaults.*(entry.color)));
+			if (!WritePrivateProfileStringW(InterfaceColorsSection, entry.key, value, path)) return false;
+		}
+	}
+	return true;
+}
+
+bool Chrome_WritePaletteChanges(LPCWSTR path, const ChromePalette &original, const ChromePalette &edited) noexcept {
+	for (const auto &entry : chromeColorSettings) {
+		const COLORREF color = edited.*(entry.color);
+		if (color != original.*(entry.color)) {
+			WCHAR value[9]{};
+			wsprintf(value, L"#%06X", ColorToRGBHex(color));
+			if (!WritePrivateProfileStringW(InterfaceColorsSection, entry.key, value, path)) return false;
+		}
+	}
+	return true;
 }
 
 COLORREF Chrome_MixColor(COLORREF first, COLORREF second, int secondPercent) noexcept {
@@ -151,9 +321,9 @@ bool Chrome_DrawPopupItem(const DRAWITEMSTRUCT *item) noexcept {
 	const COLORREF background = palette.enabled ? palette.menu : GetSysColor(COLOR_MENU);
 	// Windows draws the submenu arrow in white for highlighted owner-drawn items.
 	const bool darkSelection = palette.enabled && selected && !StyleTheme_IsDark(np2StyleTheme);
-	const COLORREF highlight = darkSelection
-		? (np2StyleTheme == StyleTheme_GruvboxLight ? RGB(99, 73, 43) : RGB(62, 86, 91))
-		: palette.enabled ? palette.hover : GetSysColor(COLOR_MENUHILIGHT);
+	const COLORREF highlight = palette.enabled
+		? (palette.popupSelection != CLR_INVALID ? palette.popupSelection : palette.hover)
+		: GetSysColor(COLOR_MENUHILIGHT);
 	const COLORREF foreground = darkSelection ? RGB(255, 255, 255)
 		: palette.enabled ? palette.text : GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_MENUTEXT);
 	const COLORREF rowBackground = selected ? highlight : background;
@@ -280,8 +450,10 @@ bool PersonalTheme_IsDark() noexcept {
 	return Chrome_GetPalette().enabled && StyleTheme_IsDark(np2StyleTheme);
 }
 
+// 弹窗只区分深浅两套固定配色，不再跟随主题配色（palette.dialog 等字段不再参与弹窗绘制）。
 PersonalDialogColors PersonalTheme_DialogColors() noexcept {
-	if (PersonalTheme_IsDark()) return {RGB(38, 38, 38), RGB(28, 28, 28), RGB(245, 245, 245), RGB(106, 106, 106)};
+	const ChromePalette palette = Chrome_GetPalette();
+	if (palette.enabled && StyleTheme_IsDark(np2StyleTheme)) return {RGB(38, 38, 38), RGB(28, 28, 28), RGB(245, 245, 245), RGB(106, 106, 106)};
 	return {GetSysColor(COLOR_3DFACE), GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_WINDOWTEXT), GetSysColor(COLOR_3DSHADOW)};
 }
 
@@ -303,7 +475,10 @@ static void SetWindowFrameColors(HWND hwnd, BOOL dark, COLORREF caption, COLORRE
 static constexpr COLORREF SystemFrameColor = 0xFFFFFFFF;
 
 void PersonalTheme_ApplyFrame(HWND hwnd) noexcept {
-	SetWindowFrameColors(hwnd, PersonalTheme_IsDark(), SystemFrameColor, SystemFrameColor, SystemFrameColor);
+	const ChromePalette palette = Chrome_GetPalette();
+	const bool dark = palette.enabled && StyleTheme_IsDark(np2StyleTheme);
+	// 弹窗标题栏只随深浅切换，颜色交给系统绘制。
+	SetWindowFrameColors(hwnd, dark, SystemFrameColor, SystemFrameColor, SystemFrameColor);
 }
 
 INT_PTR PersonalTheme_ControlColor(UINT message, HDC dc) noexcept {
@@ -317,29 +492,74 @@ INT_PTR PersonalTheme_ControlColor(UINT message, HDC dc) noexcept {
 }
 
 LRESULT PersonalTheme_DrawButton(const NMHDR *event) noexcept {
-	if (!PersonalTheme_IsDark() || !event || event->code != NM_CUSTOMDRAW) return -1;
+	if (!event || event->code != NM_CUSTOMDRAW) return -1;
+	const ChromePalette palette = Chrome_GetPalette();
+	// 浅色弹窗使用系统原生按钮，仅深色弹窗自绘。
+	if (!palette.enabled || !StyleTheme_IsDark(np2StyleTheme)) return -1;
 	WCHAR windowClass[16]{};
 	GetClassNameW(event->hwndFrom, windowClass, COUNTOF(windowClass));
-	const LONG_PTR style = GetWindowLongPtrW(event->hwndFrom, GWL_STYLE) & BS_TYPEMASK;
-	if (!StrCaseEqual(windowClass, WC_BUTTONW) || (style != BS_PUSHBUTTON && style != BS_DEFPUSHBUTTON)) return -1;
+	const LONG_PTR options = GetWindowLongPtrW(event->hwndFrom, GWL_STYLE);
+	const LONG_PTR style = options & BS_TYPEMASK;
+	const bool check = style == BS_CHECKBOX || style == BS_AUTOCHECKBOX || style == BS_3STATE || style == BS_AUTO3STATE;
+	const bool radio = style == BS_RADIOBUTTON || style == BS_AUTORADIOBUTTON;
+	const bool pushLike = (options & BS_PUSHLIKE) && (check || radio);
+	const bool push = style == BS_PUSHBUTTON || style == BS_DEFPUSHBUTTON || pushLike;
+	if (!StrCaseEqual(windowClass, WC_BUTTONW) || (!check && !radio && !push)) return -1;
 	const auto *draw = reinterpret_cast<const NMCUSTOMDRAW *>(event);
 	if (draw->dwDrawStage != CDDS_PREPAINT) return CDRF_DODEFAULT;
 	const auto colors = PersonalTheme_DialogColors();
 	const UINT state = draw->uItemState;
 	const bool disabled = (state & CDIS_DISABLED) != 0 || !IsWindowEnabled(event->hwndFrom);
-	const COLORREF color = (state & (CDIS_HOT | CDIS_SELECTED)) && !disabled ? RGB(65, 65, 65) : colors.panel;
+	const COLORREF hover = RGB(65, 65, 65);
+	const bool checkedPush = pushLike && SendMessageW(event->hwndFrom, BM_GETCHECK, 0, 0) == BST_CHECKED;
+	const bool active = ((state & (CDIS_HOT | CDIS_SELECTED)) || checkedPush) && !disabled;
+	const COLORREF color = push && active ? hover : colors.panel;
 	SetDCBrushColor(draw->hdc, color);
 	FillRect(draw->hdc, &draw->rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-	SetDCBrushColor(draw->hdc, colors.border);
-	FrameRect(draw->hdc, &draw->rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
 	SetBkMode(draw->hdc, TRANSPARENT);
-	SetTextColor(draw->hdc, disabled ? Chrome_MixColor(colors.text, color, 38) : colors.text);
+	const COLORREF textColor = disabled ? Chrome_MixColor(colors.text, color, 38) : colors.text;
+	SetTextColor(draw->hdc, textColor);
 	WCHAR label[128]{};
 	GetWindowTextW(event->hwndFrom, label, COUNTOF(label));
 	RECT text = draw->rc;
 	InflateRect(&text, -3, -2);
-	DrawTextW(draw->hdc, label, -1, &text, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-	if (state & CDIS_FOCUS) DrawFocusRect(draw->hdc, &text);
+	if (push) {
+		SetDCBrushColor(draw->hdc, (style == BS_DEFPUSHBUTTON || checkedPush) && !disabled ? textColor : colors.border);
+		FrameRect(draw->hdc, &draw->rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+	} else {
+		const int size = std::max(9, MulDiv(13, GetWindowDPI(event->hwndFrom), USER_DEFAULT_SCREEN_DPI));
+		const int top = (draw->rc.top + draw->rc.bottom - size) / 2;
+		const bool right = (options & BS_LEFTTEXT) != 0;
+		const int left = right ? text.right - size : text.left;
+		const RECT glyph{left, top, left + size, top + size};
+		const int saved = SaveDC(draw->hdc);
+		SelectObject(draw->hdc, GetStockObject(DC_PEN));
+		SelectObject(draw->hdc, GetStockObject(DC_BRUSH));
+		SetDCPenColor(draw->hdc, active ? colors.text : colors.border);
+		SetDCBrushColor(draw->hdc, active ? hover : colors.field);
+		if (radio) Ellipse(draw->hdc, glyph.left, glyph.top, glyph.right, glyph.bottom);
+		else Rectangle(draw->hdc, glyph.left, glyph.top, glyph.right, glyph.bottom);
+		const LRESULT checked = SendMessageW(event->hwndFrom, BM_GETCHECK, 0, 0);
+		if (checked != BST_UNCHECKED) {
+			const int inset = std::max(2, size / 4);
+			SetDCPenColor(draw->hdc, textColor);
+			SetDCBrushColor(draw->hdc, textColor);
+			if (radio) Ellipse(draw->hdc, left + inset, top + inset, left + size - inset, top + size - inset);
+			else if (checked == BST_INDETERMINATE) Rectangle(draw->hdc, left + inset, top + size / 2, left + size - inset, top + size / 2 + 2);
+			else {
+				MoveToEx(draw->hdc, left + inset, top + size / 2, nullptr);
+				LineTo(draw->hdc, left + size / 2, top + size - inset);
+				LineTo(draw->hdc, left + size - inset, top + inset);
+			}
+		}
+		RestoreDC(draw->hdc, saved);
+		if (right) text.right = glyph.left - 5;
+		else text.left = glyph.right + 5;
+	}
+	const LRESULT ui = SendMessageW(event->hwndFrom, WM_QUERYUISTATE, 0, 0);
+	DrawTextW(draw->hdc, label, -1, &text, (push ? DT_CENTER : DT_LEFT) | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS
+		| ((ui & UISF_HIDEACCEL) ? DT_HIDEPREFIX : 0));
+	if ((state & CDIS_FOCUS) && !(ui & UISF_HIDEFOCUS)) DrawFocusRect(draw->hdc, &text);
 	return CDRF_SKIPDEFAULT;
 }
 
